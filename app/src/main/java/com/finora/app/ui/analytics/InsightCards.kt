@@ -197,7 +197,7 @@ internal fun WeekdayCard(fin: Finance) {
     val c = Finora.colors
     val totals = remember(fin) { fin.weekdayTotals() }
     val maxV = max(totals.max(), 1.0)
-    val peakIdx = totals.indexOf(totals.max())
+    val peakIdx = totals.indices.maxByOrNull { totals[it] } ?: 0   // first day with the biggest total (DoubleArray has no indexOf)
     val prog = remember(totals.toList()) { Animatable(0f) }
     LaunchedEffect(totals.toList()) { prog.snapTo(0f); prog.animateTo(1f, tween(800, easing = LinearEasing)) }
     val eased = easeOutCubic(prog.value)
