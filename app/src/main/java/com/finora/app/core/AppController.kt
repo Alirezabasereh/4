@@ -432,7 +432,7 @@ class AppController(
     private fun profileJson(p: Profile) =
         org.json.JSONObject().put("name", p.name).put("avatar", p.avatar).put("avatarIndex", p.avatarIndex).put("avatarMode", p.avatarMode)
 
-    /** Same payload as the web's exportData() (version 2). */
+    /** The web's exportData() payload (version 2) plus the loans, which must be part of every backup. */
     fun exportBackupJson(): String {
         fun arr(key: String) = (DataParser.safeJson(store.get(key)) as? org.json.JSONArray) ?: org.json.JSONArray()
         val d = _data.value
@@ -444,6 +444,7 @@ class AppController(
         o.put("goals", arr(Keys.GOALS))
         o.put("accounts", arr(Keys.ACCOUNTS))
         o.put("accountTransfers", arr(Keys.ACCOUNT_TRANSFERS))
+        o.put("loans", arr(Keys.LOANS))
         o.put("initialBalance", ledger.initialBalance())
         o.put("transactions", arr(Keys.TRANSACTIONS))
         o.put("monthlyArchive", (DataParser.safeJson(store.get(Keys.MONTHLY_ARCHIVE)) as? org.json.JSONObject) ?: org.json.JSONObject())
@@ -457,6 +458,7 @@ class AppController(
         raw.optJSONArray("goals")?.let { putSynced(Keys.GOALS, it.toString()) }
         raw.optJSONArray("accounts")?.let { putSynced(Keys.ACCOUNTS, it.toString()) }
         raw.optJSONArray("accountTransfers")?.let { putSynced(Keys.ACCOUNT_TRANSFERS, it.toString()) }
+        raw.optJSONArray("loans")?.let { putSynced(Keys.LOANS, it.toString()) }
         if (raw.has("initialBalance")) ledger.persistInitialBalance(com.finora.app.util.Fa.parseMoney(raw.opt("initialBalance")))
         raw.optJSONObject("profile")?.let { putSynced(Keys.PROFILE, profileJson(DataParser.parseProfile(it.toString())).toString()) }
         raw.optJSONObject("monthlyArchive")?.let { putSynced(Keys.MONTHLY_ARCHIVE, it.toString()) }
