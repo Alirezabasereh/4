@@ -279,6 +279,16 @@ class BudgetService(
         if ((store.get(Keys.LAST_ACCOUNT) ?: "") == id) store.set(Keys.LAST_ACCOUNT, "")
     }
 
+    /**
+     * Deletes one account transfer. Account balances are always derived from the transfer list, so removing the
+     * record gives the amount back to the source account and takes it off the destination in one step.
+     */
+    fun deleteTransfer(id: String) {
+        val list = DataParser.parseTransfers(store.get(Keys.ACCOUNT_TRANSFERS))
+        if (list.none { it.id == id }) return
+        persistTransfers(list.filter { it.id != id })
+    }
+
     fun saveTransfer(from: String, to: String, amountText: String): Act {
         val amount = Fa.parseMoney(amountText)
         if (from == to) return Act.Invalid("مبدأ و مقصد باید فرق داشته باشن.")
