@@ -71,17 +71,22 @@ fun mixWhite(c: Color, a: Float): Color = Color(c.red * a + (1 - a), c.green * a
 
 /** The budget page: accounts, categories, monthly budgets, goals and loans. */
 @Composable
-fun BudgetScreen(controller: AppController, actions: BudgetActions = BudgetActions()) {
+fun BudgetScreen(controller: AppController, actions: BudgetActions = BudgetActions(), scrollToTopTick: Int = 0) {
     val c = Finora.colors
     val data by controller.data.collectAsState()
     val tick by controller.tick.collectAsState()
     val fin = remember(data, tick) { Finance(data, controller.zone, System.currentTimeMillis()) }
+    val scroll = rememberScrollState()
+    val initialTick = androidx.compose.runtime.remember { scrollToTopTick }   // only react to taps made AFTER this page appeared
+    androidx.compose.runtime.LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick != initialTick) scroll.animateScrollTo(0, androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
 
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 106.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -122,6 +127,7 @@ class BudgetActions(
     val onAddAccount: () -> Unit = {},
     val onEditAccount: (String) -> Unit = {},
     val onDeleteAccount: (String) -> Unit = {},
+    val onDeleteTransfer: (String) -> Unit = {},
     val onAddCategory: () -> Unit = {},
     val onEditCategory: (String) -> Unit = {},
     val onSaveBudget: (String, String) -> Unit = { _, _ -> },
@@ -267,7 +273,7 @@ private fun AccountsSection(fin: Finance, a: BudgetActions) {
         }
         if (transfers.isNotEmpty()) {
             FText("آخرین انتقال‌ها", 13.6f, Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), FontWeight.Bold, c.muted)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { for (t in transfers) TransferCard(t) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { for (t in transfers) TransferCard(t, a.onDeleteTransfer) }
         }
     }
 }
@@ -275,7 +281,7 @@ private fun AccountsSection(fin: Finance, a: BudgetActions) {
 @Composable
 private fun AccountCard(r: AccountRow, a: BudgetActions) {
     val c = Finora.colors
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
     val acc = r.account
     Column(
         Modifier.fillMaxWidth().clip(shape).background(innerBg()).border(1.dp, innerBorder(), shape).padding(13.dp),
@@ -284,9 +290,9 @@ private fun AccountCard(r: AccountRow, a: BudgetActions) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             AcctBigIcon(acc.icon, parseHex(acc.color), r.bankId)
             Column(Modifier.weight(1f)) {
-                FText(acc.name, 17f, weight = FontWeight.ExtraBold, lineHeight = 24f, maxLines = 1)
-                if (acc.last4.isNotEmpty()) FText("•••• " + Fa.digits(acc.last4), 12.8f, Modifier.padding(top = 2.dp), color = c.muted, lineHeight = 19f)
-                FText(Fa.money(r.balance), 15.5f, Modifier.padding(top = 8.dp), FontWeight.ExtraBold, if (r.balance < 0) c.bad else c.text, lineHeight = 23f, maxLines = 1, softWrap = false)
+                FText(acc.name, 15.2f, weight = FontWeight.ExtraBold, lineHeight = 22f, maxLines = 2)   // long names wrap onto a 2nd line
+                if (acc.last4.isNotEmpty()) FText("•••• " + Fa.digits(acc.last4), 12.16f, Modifier.padding(top = 2.dp), color = c.muted, lineHeight = 18f)
+                FText(Fa.money(r.balance), 14.4f, Modifier.padding(top = 6.dp), FontWeight.ExtraBold, if (r.balance < 0) c.bad else c.text, lineHeight = 21f, maxLines = 1, softWrap = false)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SquareIconButton(FaGlyph.PEN_TO_SQUARE, c.accent2, 34, 10, border = true) { a.onEditAccount(acc.id) }
@@ -350,20 +356,43 @@ private fun FreeAccountCard(free: Double) {
     }
 }
 
+/** `.acct-transfer` — «from → to» with the bank logos, amount · date, and a delete button (grid 1fr auto). */
 @Composable
-private fun TransferCard(t: TransferRow) {
+private fun TransferCard(t: TransferRow, onDelete: (String) -> Unit) {
     val c = Finora.colors
-    val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(innerBg()).border(1.dp, innerBorder(), shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (t.fromBankId == null) FText(t.fromIcon, 14f, lineHeight = 20f)
-            FText(t.fromName, 13.6f, weight = FontWeight.Bold, maxLines = 1)
-            FaIcon(FaGlyph.ARROW_LEFT, 11f, color = c.muted)
-            if (t.toBankId == null) FText(t.toIcon, 14f, lineHeight = 20f)
-            FText(t.toName, 13.6f, weight = FontWeight.Bold, maxLines = 1)
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (c.isLight) c.surface else rgba(255, 255, 255, .04f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                MiniAcctIcon(t.fromIcon, t.fromBankId)
+                FText(t.fromName, 13.6f, Modifier.weight(1f, fill = false), FontWeight.Bold, maxLines = 1)
+                FaIcon(FaGlyph.ARROW_LEFT, 11.2f, Modifier.padding(horizontal = 4.dp), color = c.muted)
+                MiniAcctIcon(t.toIcon, t.toBankId)
+                FText(t.toName, 13.6f, Modifier.weight(1f, fill = false), FontWeight.Bold, maxLines = 1)
+            }
+            FText(t.amountText + " · " + t.dateText, 11.84f, color = c.muted, lineHeight = 17f)
         }
-        FText(t.amountText + " · " + t.dateText, 11.5f, Modifier.padding(top = 2.dp), color = c.muted, lineHeight = 17f)
+        SquareIconButton(FaGlyph.TRASH, c.bad, 36, 12) { onDelete(t.id) }
     }
+}
+
+/** Inline account badge of the transfer rows: the bank logo when the name is a known bank, else the emoji. */
+@Composable
+private fun MiniAcctIcon(icon: String, bankId: String?) {
+    val logo = bankId?.let { BankLogos.byId[it] }
+    if (logo != null) {
+        Box(Modifier.size(22.dp).clip(CircleShape).background(Color.White).border(1.dp, rgba(15, 23, 42, .10f), CircleShape).padding(2.dp)) {
+            Image(painterResource(logo), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Fit)
+        }
+    } else FText(icon, 14.4f, lineHeight = 20f)
 }
 
 @Composable
@@ -443,20 +472,21 @@ private fun BudgetCard(b: BudgetItem, a: BudgetActions) {
                     FText(b.emoji, 20f, lineHeight = 20f, color = Color.White, align = TextAlign.Center)
                 }
                 Column(Modifier.weight(1f)) {
-                    FText(b.name, 16f, weight = FontWeight.ExtraBold, lineHeight = 25f, maxLines = 1)
-                    FText(b.limitText, 14.08f, Modifier.padding(top = 4.dp), color = c.muted, lineHeight = 22f)
-                    FText(b.pctText, 14.08f, Modifier.padding(top = 4.dp), color = c.muted, lineHeight = 22f)
+                    FText(b.name, 15.2f, weight = FontWeight.ExtraBold, lineHeight = 23f, maxLines = 2)
+                    FText(b.limitText, 13.12f, Modifier.padding(top = 3.dp), color = c.muted, lineHeight = 20f)
+                    FText(b.pctText, 13.12f, Modifier.padding(top = 3.dp), color = c.muted, lineHeight = 20f)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FText(b.amountText, 16f, Modifier.weight(1f), FontWeight.ExtraBold, lineHeight = 25f, maxLines = 1)
+                // wraps onto a second line when the amounts are long (CSS: plain flex item, no nowrap/ellipsis)
+                FText(b.amountText, 14.4f, Modifier.weight(1f), FontWeight.ExtraBold, lineHeight = 22f)
                 SquareIconButton(FaGlyph.PEN, c.text, 40, 14, bgAlpha = .08f) { editing = !editing }
             }
             ProgressBar(b.fillPct.toFloat() / 100f, col, 12)
             val st = when (b.statusClass) { "bad" -> c.bad; "warn" -> c.warn; else -> c.good }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                FText(b.statusText, 14.4f, color = st, lineHeight = 23f)
-                FText(b.remainingText, 14.4f, color = c.muted, lineHeight = 23f, maxLines = 1)
+                FText(b.statusText, 13.12f, Modifier.weight(1f, fill = false), color = st, lineHeight = 21f)
+                FText(b.remainingText, 13.12f, Modifier.weight(1f, fill = false).padding(start = 10.dp), color = c.muted, lineHeight = 21f)
             }
             if (editing) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
