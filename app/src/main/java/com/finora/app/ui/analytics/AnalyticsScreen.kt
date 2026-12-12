@@ -1,6 +1,24 @@
 package com.finora.app.ui.analytics
 
 import androidx.compose.foundation.background
+import kotlin.math.roundToInt
+import com.finora.app.ui.common.tapAnywhere
+import com.finora.app.ui.common.PageTap
+import com.finora.app.ui.common.LocalPageTap
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,14 +61,55 @@ import com.finora.app.ui.theme.rgba
  * loan summary, calendar, 30-day trend, 6-month compare, peak months, health score, weekday, heat-map, donut.
  */
 @Composable
-fun AnalyticsScreen(controller: AppController, onProfile: () -> Unit) {
+fun AnalyticsScreen(
+    controller: AppController,
+    onProfile: () -> Unit,
+    scrollToTopTick: Int = 0,
+    jumpTarget: String = "",
+    onJumpDone: () -> Unit = {}
+) {
     val c = Finora.colors
     val data by controller.data.collectAsState()
     val exclude by controller.excludeLoans.collectAsState()
     val viewing by controller.viewingMonthKey.collectAsState()
     val tick by controller.tick.collectAsState()
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val scroll = rememberScrollState()
+    val initialTick = remember { scrollToTopTick }   // only react to taps made AFTER this page appeared
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick != initialTick) scroll.animateScrollTo(0, tween(450, easing = FastOutSlowInEasing))
+    }
+
+    // a tap anywhere on the page dismisses the open chart tooltips (see DismissOnOutsideTap)
+    var pageTap by remember { mutableStateOf(PageTap(0, Offset.Zero)) }
+
+    // sections other pages can jump to (home tiles → «مسیر ماه» / «سلامت مالی»)
+    var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var paceBox by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var healthBox by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val density = LocalDensity.current
+    val statusTop = WindowInsets.statusBars.getTop(density)
+    LaunchedEffect(jumpTarget) {
+        if (jumpTarget.isNotEmpty()) {
+            // let the first layout pass finish so the section positions are known
+            repeat(2) { withFrameNanos { } }
+            val box = if (jumpTarget == "pace") paceBox else healthBox
+            val vp = viewport
+            if (box != null && box.isAttached && vp != null && vp.isAttached) {
+                val dy = box.positionInRoot().y - vp.positionInRoot().y - statusTop - 12f * density.density
+                scroll.animateScrollTo((scroll.value + dy).roundToInt().coerceAtLeast(0), tween(750, easing = FastOutSlowInEasing))
+            }
+            onJumpDone()
+        }
+    }
+
+    CompositionLocalProvider(LocalPageTap provides pageTap) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { viewport = it }
+            .tapAnywhere { pos -> pageTap = PageTap(pageTap.id + 1, pos) }
+    ) {
         val screenWidth = maxWidth.value
         val fin = remember(data, exclude, viewing, tick) {
             Finance(data, controller.zone, System.currentTimeMillis(), exclude, viewing)
@@ -59,7 +118,7 @@ fun AnalyticsScreen(controller: AppController, onProfile: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 106.dp)
         ) {
             // ── page head (.page-title-wrap.profile-page-head) ──
@@ -94,7 +153,7 @@ fun AnalyticsScreen(controller: AppController, onProfile: () -> Unit) {
             Spacer(Modifier.height(32.dp))
             WeeklyCard(fin, screenWidth)
             Spacer(Modifier.height(32.dp))
-            MonthPaceCard(fin, screenWidth)
+            Box(Modifier.onGloballyPositioned { paceBox = it }) { MonthPaceCard(fin, screenWidth) }
             Spacer(Modifier.height(32.dp))
             MonthlyReportCard(fin)
             Spacer(Modifier.height(28.dp))
@@ -108,7 +167,7 @@ fun AnalyticsScreen(controller: AppController, onProfile: () -> Unit) {
             Spacer(Modifier.height(32.dp))
             PeakMonthsCard(fin)
             Spacer(Modifier.height(32.dp))
-            HealthCard(fin)
+            Box(Modifier.onGloballyPositioned { healthBox = it }) { HealthCard(fin) }
             Spacer(Modifier.height(32.dp))
             WeekdayCard(fin)
             Spacer(Modifier.height(32.dp))
@@ -117,5 +176,6 @@ fun AnalyticsScreen(controller: AppController, onProfile: () -> Unit) {
             DonutCard(fin, exclude, { controller.setExcludeLoans(it) })
             Spacer(Modifier.height(16.dp)) // the last card's own margin-bottom
         }
+    }
     }
 }
