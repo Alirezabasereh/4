@@ -29,6 +29,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -297,36 +302,50 @@ fun GradientButton(text: String, modifier: Modifier = Modifier, height: Dp = 57.
     }
 }
 
-/** A glass dialog (alert / confirm / list picker host). */
+/**
+ * A glass dialog (alert / confirm / list picker host).
+ * It lives in its OWN window, so it always floats over the whole screen no matter where it is called from —
+ * inside a bottom sheet's scrolling column it used to be laid out as a normal child and ended up at the bottom.
+ */
 @Composable
 fun DialogHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val c = Finora.colors
     val shape = RoundedCornerShape(26.dp)
-    BackHandler(onBack = onDismiss)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(rgba(0, 0, 0, .55f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-            .systemBarsPadding()
-            .imePadding()
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true, dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        // our own scrim is drawn below, so switch the platform's window dim off
+        val view = LocalView.current
+        SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
+        Box(
             Modifier
-                .widthIn(max = 340.dp)
-                .fillMaxWidth()
-                .then(
-                    if (c.isLight) Modifier.boxShadow(rgba(15, 23, 42, .30f), offsetY = 20.dp, blur = 50.dp, spread = (-10).dp, radius = 26.dp)
-                    else Modifier.boxShadow(rgba(0, 0, 0, .28f), offsetY = 18.dp, blur = 50.dp, radius = 26.dp)
-                )
-                .clip(shape)
-                .background(if (c.isLight) Color.White else rgba(28, 26, 42, .96f))
-                .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .10f), shape)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
-                .padding(17.dp)
-        ) { content() }
+                .fillMaxSize()
+                .background(rgba(0, 0, 0, .55f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                .systemBarsPadding()
+                .imePadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 340.dp)
+                    .fillMaxWidth()
+                    .then(
+                        if (c.isLight) Modifier.boxShadow(rgba(15, 23, 42, .30f), offsetY = 20.dp, blur = 50.dp, spread = (-10).dp, radius = 26.dp)
+                        else Modifier.boxShadow(rgba(0, 0, 0, .28f), offsetY = 18.dp, blur = 50.dp, radius = 26.dp)
+                    )
+                    .clip(shape)
+                    .background(if (c.isLight) Color.White else rgba(28, 26, 42, .96f))
+                    .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .10f), shape)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                    .padding(17.dp)
+            ) { content() }
+        }
     }
 }
 
