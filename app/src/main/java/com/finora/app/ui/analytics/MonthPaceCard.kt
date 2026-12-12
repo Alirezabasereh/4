@@ -10,6 +10,22 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import com.finora.app.ui.common.softwareBitmap
+import com.finora.app.ui.common.dottedLine
+import com.finora.app.ui.common.dashedLine
+import com.finora.app.ui.common.blurPaint
+import com.finora.app.ui.common.DismissOnOutsideTap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -195,7 +211,12 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
     Column {
         val shape = RoundedCornerShape(18.dp)
         var sel by remember(m) { mutableStateOf<Int?>(null) }
-        LaunchedEffect(sel) { if (sel != null) { kotlinx.coroutines.delay(4000); sel = null } }
+        var lastSel by remember(m) { mutableStateOf<Int?>(null) }          // keeps the box alive while it fades out
+        LaunchedEffect(sel) { if (sel != null) lastSel = sel }
+        val tipA by animateFloatAsState(if (sel != null) 1f else 0f, tween(180), label = "paceTip")
+        var chartBounds by remember { mutableStateOf<Rect?>(null) }
+        DismissOnOutsideTap(chartBounds, active = sel != null) { sel = null }   // tapping anywhere else closes it
+        val dens = LocalDensity.current.density
 
         BoxWithConstraints(
             Modifier
@@ -208,6 +229,7 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
                     )
                 )
                 .border(1.dp, c.border, shape)
+                .onGloballyPositioned { chartBounds = it.boundsInRoot() }
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(1.dp)) {
                 val w = maxWidth.value
@@ -222,28 +244,54 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
                 fun Y(v: Double) = (PAD_T + (1 - v / yMax) * cH).toFloat()
                 fun dayAt(xDp: Float) = (((xDp - PAD_L) / cW) * md).roundToInt().coerceIn(1, md)
 
+                // the soft glow under the actual line (canvas shadowBlur = 10 device px → sigma 5), a real blur rendered once
+                val glowImg = remember(m, col, w, h, dens) {
+                    softwareBitmap((w * dens).roundToInt(), (h * dens).roundToInt()) { cv ->
+                        val path = android.graphics.Path()
+                        for (d in 0..m.td) {
+                            val px = X(d) * dens
+                            val py = Y(m.cum[d]) * dens
+                            if (d == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                        }
+                        cv.drawPath(path, blurPaint(col.toArgb(), 5f, stroke = true, strokeWidthPx = 2.8f * dens, round = true))
+                    }
+                }
+
                 Box(
                     Modifier
                         .fillMaxSize()
+                        // touch: pressing picks a day; a mostly-horizontal drag keeps following the finger,
+                        // a mostly-vertical one is left to the page scroll (CSS touch-action: pan-y)
                         .pointerInput(m, w) {
-                            detectTapGestures(onPress = { o -> sel = dayAt(o.x / density) })
-                        }
-                        .pointerInput(m, w) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { o -> sel = dayAt(o.x / density) },
-                                onHorizontalDrag = { ch, _ -> sel = dayAt(ch.position.x / density) }
-                            )
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                sel = dayAt(down.position.x / density)
+                                val slop = viewConfiguration.touchSlop
+                                var decided = false
+                                var horizontal = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!decided) {
+                                        val dx = Math.abs(ch.position.x - down.position.x)
+                                        val dy = Math.abs(ch.position.y - down.position.y)
+                                        if (dx > slop || dy > slop) { decided = true; horizontal = dx > dy }
+                                    }
+                                    if (decided && horizontal) { sel = dayAt(ch.position.x / density); ch.consume() }
+                                    if (!ch.pressed) break
+                                }
+                            }
                         }
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
-                        drawPace(m, col, c.isLight, w, h, cW, cH, yMax, step, ::X, ::Y, sel)
+                        drawPace(m, col, c.isLight, w, h, cW, cH, yMax, step, ::X, ::Y, sel ?: lastSel, tipA, glowImg)
                     }
                     // pulsing "today" dot
                     val tx = X(m.td)
                     val ty = Y(m.spent)
                     Box(
                         Modifier
-                            .offset(x = (tx - 6f).dp, y = (ty - 6f).dp)
+                            .absoluteOffset(x = (tx - 6f).dp, y = (ty - 6f).dp)
                             .size(12.dp)
                             .drawBehind {
                                 val e = easeOut(min(1f, t.value / 0.8f))
@@ -256,8 +304,8 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
                             }
                     )
                     // tooltip
-                    val d = sel
-                    if (d != null) {
+                    val d = sel ?: lastSel
+                    if (d != null && tipA > 0.01f) {
                         val isPast = d <= m.td
                         val v = if (isPast) m.cum[d] else m.forecastAt(d)
                         val idealV = m.ideal(d)
@@ -288,7 +336,7 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = tipA }
                         ) { measurables, cons ->
                             val p = measurables[0].measure(Constraints(0, cons.maxWidth, 0, cons.maxHeight))
                             layout(cons.maxWidth, cons.maxHeight) {
@@ -309,12 +357,12 @@ private fun ChartColumn(m: MonthPace, col: Color, t: State<Float>, heightDp: Flo
             LegendItem("مسیر ایده‌آل") {
                 val k = if (c.isLight) rgba(15, 23, 42, .45f) else rgba(255, 255, 255, .55f)
                 Canvas(Modifier.size(width = 22.dp, height = 2.dp)) {
-                    drawLine(k, Offset(0f, 1.dp.toPx()), Offset(size.width, 1.dp.toPx()), strokeWidth = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+                    dashedLine(k, Offset(0f, 1.dp.toPx()), Offset(size.width, 1.dp.toPx()), 2.dp.toPx(), 4.dp.toPx(), 3.dp.toPx())
                 }
             }
             LegendItem("پیش‌بینی") {
                 Canvas(Modifier.size(width = 22.dp, height = 3.dp)) {
-                    drawLine(col, Offset(0f, 1.5.dp.toPx()), Offset(size.width, 1.5.dp.toPx()), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 6.dp.toPx())))
+                    dottedLine(col, Offset(1.5.dp.toPx(), 1.5.dp.toPx()), Offset(size.width, 1.5.dp.toPx()), 3.dp.toPx(), 6.dp.toPx())
                 }
             }
         }
@@ -355,7 +403,7 @@ private fun TipRow(label: String, value: String, labelColor: Color, valueColor: 
 /** The canvas of the web chart, step by step (grid → budget zone → ideal → forecast → actual → today → x labels). */
 private fun DrawScope.drawPace(
     m: MonthPace, col: Color, light: Boolean, w: Float, h: Float, cW: Float, cH: Float, yMax: Double, step: Double,
-    X: (Int) -> Float, Y: (Double) -> Float, sel: Int?
+    X: (Int) -> Float, Y: (Double) -> Float, sel: Int?, selAlpha: Float, glow: ImageBitmap
 ) {
     val k = density
     val grid = if (light) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .07f)
@@ -389,10 +437,7 @@ private fun DrawScope.drawPace(
             Brush.verticalGradient(0f to MP_BAD.copy(alpha = zoneA), 1f to MP_BAD.copy(alpha = zoneA * .15f), startY = PAD_T * k, endY = yb),
             topLeft = Offset(PAD_L * k, PAD_T * k), size = androidx.compose.ui.geometry.Size(cW * k, yb - PAD_T * k)
         )
-        drawLine(
-            MP_BAD.copy(alpha = .55f), Offset(PAD_L * k, yb), Offset((w - PAD_R) * k, yb), strokeWidth = 1.2f * k,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2 * k, 4 * k))
-        )
+        dashedLine(MP_BAD.copy(alpha = .55f), Offset(PAD_L * k, yb), Offset((w - PAD_R) * k, yb), 1.2f * k, 2 * k, 4 * k)
         val bp = paint(MP_BAD.copy(alpha = .9f), false, Paint.Align.LEFT)
         nc.drawText("سقف بودجه", (PAD_L + 6) * k, yb - 4 * k - bp.descent(), bp)
     }
@@ -412,10 +457,7 @@ private fun DrawScope.drawPace(
             moveTo(X(td) * k, Y(m.spent) * k); lineTo(X(md) * k, Y(hi) * k); lineTo(X(md) * k, Y(lo) * k); close()
         }
         drawPath(fan, Brush.horizontalGradient(0f to col.copy(alpha = .02f), 1f to col.copy(alpha = .20f), startX = X(td) * k, endX = X(md) * k))
-        drawLine(
-            col, Offset(X(td) * k, Y(m.spent) * k), Offset(X(md) * k, Y(m.projected) * k), strokeWidth = 2.6f * k, cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(1 * k, 6 * k))
-        )
+        dottedLine(col, Offset(X(td) * k, Y(m.spent) * k), Offset(X(md) * k, Y(m.projected) * k), 2.6f * k, 7f * k)
         drawCircle(col, radius = 3.6f * k, center = Offset(X(md) * k, Y(m.projected) * k))
     }
 
@@ -427,8 +469,7 @@ private fun DrawScope.drawPace(
     }
     drawPath(area, Brush.verticalGradient(0f to col.copy(alpha = .36f), 1f to col.copy(alpha = .01f), startY = PAD_T * k, endY = (PAD_T + cH) * k))
     val line = Path().apply { pts.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
-    drawPath(line, col.copy(alpha = .10f), style = Stroke(13f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    drawPath(line, col.copy(alpha = .16f), style = Stroke(8f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawImage(glow)
     val sx = X(0) * k
     drawPath(
         line,
@@ -437,10 +478,7 @@ private fun DrawScope.drawPace(
     )
 
     // today guide + label
-    drawLine(
-        grid, Offset(X(td) * k, (PAD_T - 4) * k), Offset(X(td) * k, (PAD_T + cH) * k), strokeWidth = 1.dp.toPx(),
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * k, 5 * k))
-    )
+    dashedLine(grid, Offset(X(td) * k, (PAD_T - 4) * k), Offset(X(td) * k, (PAD_T + cH) * k), 1.dp.toPx(), 3 * k, 5 * k)
     val tp = paint(col, true, Paint.Align.CENTER)
     nc.drawText("امروز", X(td) * k, (PAD_T - 8) * k - tp.descent(), tp)
 
@@ -451,10 +489,7 @@ private fun DrawScope.drawPace(
 
     // hover / tap guide
     if (sel != null) {
-        drawLine(
-            Color.White.copy(alpha = .34f), Offset(X(sel) * k, 0f), Offset(X(sel) * k, size.height), strokeWidth = 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * k, 3 * k))
-        )
+        dashedLine(Color.White.copy(alpha = .34f * selAlpha), Offset(X(sel) * k, 0f), Offset(X(sel) * k, size.height), 1.dp.toPx(), 3 * k, 3 * k)
     }
 }
 
