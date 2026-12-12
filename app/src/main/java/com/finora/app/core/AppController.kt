@@ -138,7 +138,10 @@ class AppController(
 
     private val _viewingMonthKey = MutableStateFlow<String?>(null)
     val viewingMonthKey: StateFlow<String?> = _viewingMonthKey
-    fun setViewingMonth(key: String?) { _viewingMonthKey.value = key }
+    /** switchToMonth(): picking the running month means «back to live» (the archive also lists the current month). */
+    fun setViewingMonth(key: String?) {
+        _viewingMonthKey.value = if (key != null && key == com.finora.app.util.Jalali.currentMonthKey()) null else key
+    }
 
     private val _tick = MutableStateFlow(0)
     /** bumps when the clock-dependent numbers must be recomputed (resume / new day) */
