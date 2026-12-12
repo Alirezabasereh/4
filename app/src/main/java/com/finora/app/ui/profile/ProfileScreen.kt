@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -371,6 +372,7 @@ private fun PfRow(glyph: String, title: String, sub: String, danger: Boolean, na
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveRow(key: String, entry: ArchiveEntry, viewing: Boolean, onToggle: () -> Unit) {
     val c = Finora.colors
@@ -403,10 +405,11 @@ private fun ArchiveRow(key: String, entry: ArchiveEntry, viewing: Boolean, onTog
                 FaIcon(FaGlyph.CALENDAR, 13.12f, color = c.accent2, regular = true)
                 FText(label, 15.04f, weight = FontWeight.Bold)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FText("درآمد: ${Fa.compact(incomes.toDouble())}", 12.32f, color = c.good)
-                FText("هزینه: ${Fa.compact(expenses.toDouble())}", 12.32f, color = c.bad)
-                FText("${Fa.digits(txs.size)} تراکنش", 12.32f, color = c.muted)
+            // .archive-month-stats { display:flex; flex-wrap:wrap; gap:8px } — wraps onto a second line when narrow
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FText("درآمد: ${Fa.compact(incomes.toDouble())}", 12.32f, color = c.good, maxLines = 1, softWrap = false)
+                FText("هزینه: ${Fa.compact(expenses.toDouble())}", 12.32f, color = c.bad, maxLines = 1, softWrap = false)
+                FText("${Fa.digits(txs.size)} تراکنش", 12.32f, color = c.muted, maxLines = 1, softWrap = false)
             }
         }
         val btnShape = RoundedCornerShape(14.dp)
