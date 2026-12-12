@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -140,11 +141,16 @@ internal fun HealthCard(fin: Finance) {
                 }
             }
 
-            // factor bars: 3 equal columns, gap 8, margin-top 16
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Factor("نسبت پس‌انداز", h.savingsScore, 35, Color(0xFF18E6A6), false, Modifier.weight(1f))
-                Factor("رعایت بودجه", h.budgetScore, 35, Color(0xFF6A5CFF), false, Modifier.weight(1f))
-                Factor("روند هزینه", h.trendScore, 30, Color(0xFF00D2FF), h.trendIsBaseline, Modifier.weight(1f))
+            // factor bars: the web grid is `1fr 1fr` (two columns, gap 8, margin-top 16) — the 3rd one sits alone in the 2nd row
+            Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Factor("نسبت پس‌انداز", h.savingsScore, 35, Color(0xFF18E6A6), false, Modifier.weight(1f).fillMaxHeight())
+                    Factor("رعایت بودجه", h.budgetScore, 35, Color(0xFF6A5CFF), false, Modifier.weight(1f).fillMaxHeight())
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Factor("روند هزینه", h.trendScore, 30, Color(0xFF00D2FF), h.trendIsBaseline, Modifier.weight(1f))
+                    Box(Modifier.weight(1f))
+                }
             }
 
             if (tips.isNotEmpty()) {
