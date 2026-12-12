@@ -54,10 +54,19 @@ fun FilterSheet(controller: AppController, onClose: () -> Unit) {
     var pick by remember { mutableStateOf(Pick.None) }
     val today = remember { controller.transactions.todayIso() }
 
-    fun update(n: TxFilters) { f = n }
+    // choosing a transaction type also narrows the category list, and drops a category that no longer fits
+    fun update(n: TxFilters) {
+        var next = n
+        if (next.type != f.type && next.category != "all") {
+            val cat = data.categories.firstOrNull { it.key == next.category }
+            if (cat == null || (next.type != "all" && cat.type != next.type)) next = next.copy(category = "all")
+        }
+        f = next
+    }
 
     val typeOptions = listOf("all" to "همه تراکنش‌ها", "expense" to "فقط هزینه‌ها", "income" to "فقط درآمدها")
-    val catOptions = listOf("all" to "همه دسته‌بندی‌ها") + data.categories.map { it.key to "${it.emoji} ${it.name}" }
+    val catOptions = listOf("all" to "همه دسته‌بندی‌ها") +
+        data.categories.filter { f.type == "all" || it.type == f.type }.map { it.key to "${it.emoji} ${it.name}" }
     val accOptions = listOf("all" to "همه حساب‌ها", "none" to "👛 بدون حساب") + data.accounts.map { it.id to "${it.icon} ${it.name}" }
     val sortOptions = listOf("dateDesc" to "جدیدترین (پیش‌فرض)", "dateAsc" to "قدیمی‌ترین", "amountDesc" to "بیشترین مبلغ", "amountAsc" to "کمترین مبلغ")
     fun labelOf(opts: List<Pair<String, String>>, v: String) = opts.firstOrNull { it.first == v }?.second ?: opts.first().second
@@ -151,7 +160,7 @@ fun FilterSheet(controller: AppController, onClose: () -> Unit) {
                             .clip(clearShape)
                             .border(1.dp, if (c.isLight) rgba(15, 23, 42, .16f) else rgba(255, 255, 255, .10f), clearShape)
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                f = TxFilters(); controller.setTxFilters(f)
+                                f = TxFilters(); controller.setTxFilters(f); onClose()
                             }
                             .padding(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
