@@ -2,6 +2,10 @@ package com.finora.app.ui.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +40,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -60,7 +69,9 @@ import com.finora.app.ui.common.BankLogos
 import com.finora.app.ui.common.FText
 import com.finora.app.ui.common.FaGlyph
 import com.finora.app.ui.common.FaIcon
+import com.finora.app.ui.common.blurPaint
 import com.finora.app.ui.common.boxShadow
+import com.finora.app.ui.common.softwareBitmap
 import com.finora.app.ui.common.circleGlow
 import com.finora.app.ui.common.cssLinearGradient
 import com.finora.app.ui.common.ellipseGlow
@@ -70,6 +81,7 @@ import com.finora.app.ui.theme.Vazir
 import com.finora.app.ui.theme.rgba
 import com.finora.app.util.Fa
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -93,7 +105,8 @@ fun HeroCard(
     onSelectAccount: (String?) -> Unit,
     onAddAccount: () -> Unit,
     onOpenToday: () -> Unit,
-    onOpenHealth: () -> Unit
+    onOpenHealth: () -> Unit,
+    onChipsBounds: (Rect) -> Unit = {}
 ) {
     val c = Finora.colors
     val shape = RoundedCornerShape(28.dp)
@@ -177,7 +190,7 @@ fun HeroCard(
 
         // ───── account chips ─────
         if (!archived) {
-            Box(Modifier.fillMaxWidth().height(42.dp)) {
+            Box(Modifier.fillMaxWidth().height(42.dp).onGloballyPositioned { onChipsBounds(it.boundsInRoot()) }) {
                 Row(
                     Modifier.fillMaxWidth().offset(y = (-2).dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -291,7 +304,8 @@ private fun BalanceValue(text: String, baseSize: Float, available: Float, negati
             letterSpacing = (-0.3f).sp, textDirection = TextDirection.Rtl
         ) else TextStyle(
             brush = cssLinearGradient(
-                135f, w, h, 0.3f to (if (c.isLight) Color(0xFF0F172A) else Color.White), 1f to (if (c.isLight) Color(0xFF4A3FD6) else Color(0xFFB9C4FF))
+                135f, w, h,
+                (if (c.isLight) 0.3f else 0.78f) to (if (c.isLight) Color(0xFF0F172A) else Color.White), 1f to (if (c.isLight) Color(0xFF4A3FD6) else Color(0xFFB9C4FF))
             ),
             fontFamily = Vazir, fontWeight = FontWeight.Black, fontSize = f.sp, lineHeight = (f * 1.2f).sp,
             letterSpacing = (-0.3f).sp, textDirection = TextDirection.Rtl
@@ -380,36 +394,82 @@ private fun Meter(fraction: Float, color: Color, foot: String, footEnd: String?,
     }
 }
 
-/** .balance-ring — conic arc cyan → violet → pink with caps, disc and the animated percentage. */
+/** CSS color-mix(in srgb, [a] [pct]%, [b]). */
+private fun mixColors(a: Color, pct: Float, b: Color) = Color(
+    red = a.red * pct + b.red * (1 - pct), green = a.green * pct + b.green * (1 - pct), blue = a.blue * pct + b.blue * (1 - pct), alpha = 1f
+)
+
+/**
+ * .hero-card .balance-ring — arc band (outer 100% … inner 82.85% of the radius), glow, drop shadow, disc,
+ * caps. The palette follows the budget usage: < 70% default cyan→violet→pink, 70–90% amber, ≥ 90% red-orange.
+ */
 @Composable
 private fun BudgetRing(targetPct: Float) {
     val c = Finora.colors
     val anim = remember { Animatable(0f) }
     LaunchedEffect(targetPct) { anim.animateTo(targetPct, tween(900, easing = EaseOutCubic)) }
     val pct = anim.value
+    val level = if (targetPct >= 90f) 2 else if (targetPct >= 70f) 1 else 0
+    val g1 = when (level) { 2 -> Color(0xFFFF9A5C); 1 -> Color(0xFFFFD36B); else -> c.accent2 }
+    val g2 = when (level) { 2 -> Color(0xFFFF5D7D); 1 -> Color(0xFFFFB84D); else -> c.accent1 }
+    val g3 = when (level) { 2 -> Color(0xFFFF2D6F); 1 -> Color(0xFFFF8A3D); else -> c.accent3 }
     val track = if (c.isLight) rgba(15, 23, 42, .09f) else rgba(248, 250, 252, .09f)
-    val c1 = if (c.isLight) Color(0xFF0A88AD) else Color(0xFF00D2FF)
-    val c2 = if (c.isLight) Color(0xFF5A49F2) else Color(0xFF6A5CFF)
-    val c3 = if (c.isLight) Color(0xFFD6247F) else Color(0xFFFF3CAC)
+    val density = LocalDensity.current.density
+    val ringPx = (92f * density).roundToInt()
+
+    // soft glow of the arc (drop-shadow 0 0 ring*.045) and the ring's own drop shadow, rendered once per state
+    val finalP = (targetPct / 100f).coerceIn(0f, 1f)
+    val glow = remember(level, finalP, c.isLight, density) {
+        val m = (14f * density).roundToInt()
+        val thick = ringPx / 2f * (1f - 0.8285f)
+        softwareBitmap(ringPx + 2 * m, ringPx + 2 * m) { cv ->
+            val sigma = 92f * .045f / 2f * density
+            val rect = android.graphics.RectF(m + thick / 2f, m + thick / 2f, m + ringPx - thick / 2f, m + ringPx - thick / 2f)
+            val argb = fun(col: Color, a: Float) = Color(col.red, col.green, col.blue, a).toArgb()
+            if (finalP < 1f) cv.drawArc(rect, -90f + finalP * 360f, (1f - finalP) * 360f, false, blurPaint(argb(g2, .7f * .09f), sigma, true, thick))
+            if (finalP > 0f) cv.drawArc(rect, -90f, finalP * 360f, false, blurPaint(argb(g2, .7f), sigma, true, thick))
+        }
+    }
+    val dropShadow = remember(density) {
+        val m = (24f * density).roundToInt()
+        softwareBitmap(ringPx + 2 * m, ringPx + 2 * m) { cv ->
+            cv.drawCircle(m + ringPx / 2f, m + ringPx / 2f, ringPx / 2f, blurPaint(android.graphics.Color.argb(71, 0, 0, 0), 92f * .11f / 2f * density))
+        }
+    }
+    val pulse = rememberInfiniteTransition(label = "ringPulse").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1800, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "p"
+    )
 
     Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(92.dp)) {
             val s = size.width / 92f
             val center = Offset(size.width / 2f, size.height / 2f)
             val p = (pct / 100f).coerceIn(0f, 1f)
+            val R = 46f * s
+            val thick = R * (1f - 0.8285f)
+
+            // ring drop shadow (0 ring*.05 ring*.11 rgba(0,0,0,.28))
+            val sm = 24f * density
+            drawImage(dropShadow, topLeft = Offset(-sm, -sm + 92f * .05f * s))
+            // arc glow
+            val gm = 14f * density
+            drawImage(glow, topLeft = Offset(-gm, -gm), alpha = if (finalP > 0f) (p / finalP).coerceIn(0f, 1f) else 1f)
+
+            // arc band: conic g1 → g2 (at 55%) → g3, then the track
             rotate(-90f, pivot = center) {
                 val brush = if (p > 0f)
-                    Brush.sweepGradient(0f to c1, 0.55f * p to c2, p to c3, p to track, 1f to track, center = center)
+                    Brush.sweepGradient(0f to g1, 0.55f * p to g2, p to g3, p to track, 1f to track, center = center)
                 else Brush.sweepGradient(0f to track, 1f to track, center = center)
-                drawCircle(brush = brush, radius = 46f * s, center = center)
+                drawCircle(brush = brush, radius = R - thick / 2f, center = center, style = Stroke(thick))
             }
-            // disc
+
+            // disc (inset 12% on phones): radial-gradient(circle at 50% 28%, mix(g2 14%, bg2) 0, bg1 58%, bg0 100%)
             val discR = 34.95f * s
             val discCenterY = center.y - 34.95f * s + 0.28f * 69.9f * s
             val discBrush = if (c.isLight)
-                Brush.radialGradient(0f to Color(0xFFE8E6FD), .58f to Color(0xFFF3F5FB), 1f to Color(0xFFE8ECF7), center = Offset(center.x, discCenterY), radius = 61.3f * s)
+                Brush.radialGradient(0f to mixColors(g2, .14f, Color.White), .58f to Color(0xFFF3F5FB), 1f to Color(0xFFE8ECF7), center = Offset(center.x, discCenterY), radius = 61.3f * s)
             else
-                Brush.radialGradient(0f to Color(0xFF1D2245), .58f to Color(0xFF0B1022), 1f to Color(0xFF070B17), center = Offset(center.x, discCenterY), radius = 61.3f * s)
+                Brush.radialGradient(0f to mixColors(g2, .14f, Color(0xFF111827)), .58f to Color(0xFF0B1022), 1f to Color(0xFF070B17), center = Offset(center.x, discCenterY), radius = 61.3f * s)
             drawCircle(brush = discBrush, radius = discR, center = center)
             val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(center, discR)) }
             clipPath(disc) {
@@ -424,21 +484,27 @@ private fun BudgetRing(targetPct: Float) {
                 )
             }
             drawCircle(color = if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .10f), radius = discR - 0.5f * s, center = center, style = Stroke(1f * s))
-            // caps
+
+            // caps (opacity = p*30 → fully visible from 3.3%)
             if (p > 0f) {
-                drawCircle(c1, radius = 3.95f * s, center = Offset(center.x, center.y - 42.05f * s))
+                val capA = (p * 30f).coerceIn(0f, 1f)
+                val capR = 3.95f * s
+                drawCircle(g1.copy(alpha = capA), radius = capR, center = Offset(center.x, center.y - (R - capR)))
                 val ang = Math.toRadians((p * 360f).toDouble())
-                val ex = center.x + 42f * s * sin(ang).toFloat()
-                val ey = center.y - 42f * s * cos(ang).toFloat()
-                drawCircle(c3.copy(alpha = .35f), radius = 4.55f * s + 2.76f * s, center = Offset(ex, ey))
-                drawCircle(c3, radius = 4.55f * s, center = Offset(ex, ey))
-                drawCircle(if (c.isLight) Color.White else rgba(255, 255, 255, .5f), radius = 4.55f * s, center = Offset(ex, ey), style = Stroke(0.74f * s))
-                drawCircle(Color.White.copy(alpha = .92f), radius = 2.05f * s, center = Offset(ex, ey))
+                val ex = center.x + (R - capR) * sin(ang).toFloat()
+                val ey = center.y - (R - capR) * cos(ang).toFloat()
+                val spread = if (level == 2) (0.008f + (0.03f - 0.008f) * pulse.value) * 92f * s else 0.008f * 92f * s
+                val glowR = if (level == 2) (0.06f + 0.06f * pulse.value) * 92f * s else 0.06f * 92f * s
+                if (level == 2) drawCircle(Color(0xFFFF2D6F).copy(alpha = .35f * pulse.value * capA), radius = capR + spread, center = Offset(ex, ey))
+                drawCircle(g3.copy(alpha = .30f * capA), radius = capR + glowR * .55f, center = Offset(ex, ey))
+                drawCircle(g3.copy(alpha = capA), radius = capR, center = Offset(ex, ey))
+                drawCircle(Color.White.copy(alpha = .5f * capA), radius = capR + 0.5f * 0.008f * 92f * s, center = Offset(ex, ey), style = Stroke(0.008f * 92f * s))
+                drawCircle(Color.White.copy(alpha = .92f * capA), radius = capR * 0.36f, center = Offset(ex, ey))
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.76.dp)) {
-            val pctBrush = if (c.isLight) Brush.verticalGradient(0f to Color(0xFF0F172A), 1f to Color(0xFF312D84))
-            else Brush.verticalGradient(0f to Color(0xFFF8FAFC), 1f to Color(0xFFB8B3FE))
+            val text = c.text
+            val pctBrush = Brush.verticalGradient(0f to text, 1f to mixColors(g2, .45f, text))
             androidx.compose.foundation.text.BasicText(
                 text = Fa.percent(pct.toDouble(), 0),
                 style = TextStyle(
