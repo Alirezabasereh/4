@@ -55,6 +55,10 @@ fun MainShell(controller: AppController) {
     var sheet by rememberSaveable { mutableStateOf("") }
     val data by controller.data.collectAsState()
     var confirm by remember { mutableStateOf<Confirm?>(null) }
+    // tapping the already-active tab bumps this → that page scrolls smoothly back to its top
+    var topTick by remember { mutableStateOf(0) }
+    // a section of the analytics page to scroll to after switching to it: "", "pace" or "health"
+    var analyticsTarget by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize().appBackdrop(c.isLight)) {
         when (page) {
@@ -72,12 +76,19 @@ fun MainShell(controller: AppController) {
                 onDeleteTransaction = { t -> controller.deleteTransaction(t.id) },
                 onAddAccount = {},
                 onOpenProfile = openProfile,
-                onFullReport = { pageName = NavPage.ANALYTICS.name }
+                onFullReport = { pageName = NavPage.ANALYTICS.name },
+                onGoPace = { analyticsTarget = "pace"; pageName = NavPage.ANALYTICS.name },
+                onGoHealth = { analyticsTarget = "health"; pageName = NavPage.ANALYTICS.name },
+                scrollToTopTick = topTick
             )
-            NavPage.ANALYTICS -> com.finora.app.ui.analytics.AnalyticsScreen(controller, onProfile = openProfile)
+            NavPage.ANALYTICS -> com.finora.app.ui.analytics.AnalyticsScreen(
+                controller, onProfile = openProfile, scrollToTopTick = topTick,
+                jumpTarget = analyticsTarget, onJumpDone = { analyticsTarget = "" }
+            )
             NavPage.BUDGET -> com.finora.app.ui.budget.BudgetScreen(
                 controller,
-                com.finora.app.ui.budget.BudgetActions(
+                scrollToTopTick = topTick,
+                actions = com.finora.app.ui.budget.BudgetActions(
                     onProfile = openProfile,
                     onTransfer = { if (data.accounts.isEmpty()) confirm = Confirm("اول یک حساب بساز.", "باشه", null) {} else sheet = "transfer" },
                     onAddAccount = { sheet = "acc:new" },
@@ -87,6 +98,7 @@ fun MainShell(controller: AppController) {
                             confirm = Confirm(text, "حذف", "انصراف") { controller.mutate { deleteAccount(id) } }
                         }
                     },
+                    onDeleteTransfer = { id -> controller.mutate { deleteTransfer(id) } },
                     onAddCategory = { sheet = "cat:new" },
                     onEditCategory = { key -> sheet = "cat:edit:" + key },
                     onSaveBudget = { key, text -> controller.mutate { updateBudgetLimit(key, text) } },
@@ -108,13 +120,15 @@ fun MainShell(controller: AppController) {
                     onLoanCount = { id, delta -> controller.mutate { loanAction(if (delta > 0) "inc" else "dec", id) } }
                 )
             )
-            NavPage.AI -> com.finora.app.ui.ai.AiScreen(controller, onProfile = openProfile)
+            NavPage.AI -> com.finora.app.ui.ai.AiScreen(controller, onProfile = openProfile, scrollToTopTick = topTick)
         }
 
         BottomNav(
             current = page,
             onSelect = { selected ->
-                if (selected == NavPage.ADD) sheet = "add" else pageName = selected.name
+                if (selected == NavPage.ADD) sheet = "add"
+                else if (selected == page) topTick += 1
+                else pageName = selected.name
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
