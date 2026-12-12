@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -325,7 +326,7 @@ private fun AmountSpan(label: String, value: String, valueColor: Color, size: Fl
     androidx.compose.foundation.text.BasicText(
         androidx.compose.ui.text.buildAnnotatedString {
             append(label)
-            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = valueColor)) { append(value) }
+            withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = valueColor)) { append(value) }
         },
         modifier,
         style = androidx.compose.ui.text.TextStyle(
