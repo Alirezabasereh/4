@@ -2,6 +2,21 @@ package com.finora.app.ui.analytics
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import com.finora.app.ui.common.dashedLine
+import kotlin.math.roundToInt
+import com.finora.app.ui.common.DismissOnOutsideTap
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,6 +84,12 @@ internal fun WeeklyCard(fin: Finance, screenWidth: Float) {
     val ticks = listOf(maxV.toDouble(), maxV * 0.75, maxV * 0.5, maxV * 0.25, 0.0)
     val fractions = listOf(0f, .25f, .5f, .75f, 1f)
     var active by remember { mutableStateOf(-1) }
+    var lastIdx by remember { mutableStateOf(-1) }          // keeps the pill alive while it fades out
+    LaunchedEffect(active) { if (active >= 0) lastIdx = active }
+    val tipAlpha by animateFloatAsState(if (active >= 0) 1f else 0f, tween(160), label = "weekTip")
+    var plotBounds by remember { mutableStateOf<Rect?>(null) }
+    val density = LocalDensity.current
+    DismissOnOutsideTap(plotBounds, active = active >= 0) { active = -1 }
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
@@ -100,13 +121,17 @@ internal fun WeeklyCard(fin: Finance, screenWidth: Float) {
 
                 // plot + labels
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.fillMaxWidth().height(plotH.dp)) {
+                    Box(
+                        Modifier.fillMaxWidth().height(plotH.dp).onGloballyPositioned {
+                            val r = it.boundsInRoot()
+                            plotBounds = Rect(r.left, r.top - 56f * density.density, r.right, r.bottom)   // the pill may rise above the plot
+                        }
+                    ) {
                         val gridColor = if (c.isLight) rgba(15, 23, 42, .14f) else rgba(255, 255, 255, .14f)
                         Canvas(Modifier.fillMaxSize()) {
-                            val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
                             for (f in fractions) {
                                 val y = (size.height - 1f) * f + 0.5f
-                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+                                dashedLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), 3.dp.toPx(), 3.dp.toPx())
                             }
                         }
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(barGap.dp)) {
@@ -133,24 +158,44 @@ internal fun WeeklyCard(fin: Finance, screenWidth: Float) {
                                                 .background(Brush.verticalGradient(listOf(c.accent2, c.accent1, c.accent3)))
                                         )
                                     }
-                                    if (active == i) {
-                                        Box(
-                                            Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .padding(bottom = (barH + 6f).dp)
-                                                .wrapContentWidth(Alignment.CenterHorizontally, unbounded = true)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(if (c.isLight) rgba(15, 23, 42, .88f) else rgba(0, 0, 0, .75f))
-                                                .border(1.dp, if (c.isLight) rgba(15, 23, 42, .30f) else rgba(255, 255, 255, .12f), RoundedCornerShape(999.dp))
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            FText(
-                                                Fa.money(d.value), 11.52f,
-                                                color = if (c.isLight) androidx.compose.ui.graphics.Color.White else c.text,
-                                                maxLines = 1, softWrap = false
-                                            )
-                                        }
+                                }
+                            }
+                        }
+                        // tooltip pill: its own layer ABOVE every bar, free to rise above the plot (tall bars touch the ceiling)
+                        val shown = if (active >= 0) active else lastIdx
+                        if (tipAlpha > 0.01f && shown in days.indices) {
+                            val shownVal = days[shown].value
+                            val shownBarH = if (shownVal > 0) max(3f, plotH * (shownVal.toFloat() / maxV)) else 0f
+                            Layout(
+                                content = {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (c.isLight) rgba(15, 23, 42, .88f) else rgba(0, 0, 0, .75f))
+                                            .border(1.dp, if (c.isLight) rgba(15, 23, 42, .30f) else rgba(255, 255, 255, .12f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        FText(
+                                            Fa.money(shownVal), 11.52f,
+                                            color = if (c.isLight) androidx.compose.ui.graphics.Color.White else c.text,
+                                            maxLines = 1, softWrap = false
+                                        )
                                     }
+                                },
+                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = tipAlpha }
+                            ) { measurables, cons ->
+                                val p = measurables[0].measure(Constraints())
+                                layout(cons.maxWidth, cons.maxHeight) {
+                                    val w = cons.maxWidth.toFloat()
+                                    val gap = barGap.dp.toPx()
+                                    val colW = (w - 6 * gap) / 7f
+                                    val fromStart = shown * (colW + gap) + colW / 2f
+                                    val cx = if (layoutDirection == LayoutDirection.Rtl) w - fromStart else fromStart
+                                    val minX = -(axisW + axisGap).dp.toPx()                       // never leave the card's padding box
+                                    val maxX = w - p.width
+                                    val x = (cx - p.width / 2f).coerceIn(minX, max(minX, maxX))
+                                    val y = plotH.dp.toPx() - shownBarH.dp.toPx() - 6.dp.toPx() - p.height
+                                    p.place(x.roundToInt(), y.roundToInt())
                                 }
                             }
                         }
