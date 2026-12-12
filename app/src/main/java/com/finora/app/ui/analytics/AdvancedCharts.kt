@@ -7,6 +7,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import com.finora.app.ui.common.DismissOnOutsideTap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,6 +175,11 @@ internal fun CompareCard(fin: Finance) {
     val c = Finora.colors
     val data = remember(fin) { fin.compare6() }
     var sel by remember(data) { mutableStateOf<Int?>(null) }
+    var lastSel by remember(data) { mutableStateOf<Int?>(null) }          // kept while the tooltip fades out
+    LaunchedEffect(sel) { if (sel != null) lastSel = sel }
+    val tipA by animateFloatAsState(if (sel != null) 1f else 0f, tween(180), label = "cmpTip")
+    var chartBounds by remember { mutableStateOf<Rect?>(null) }
+    DismissOnOutsideTap(chartBounds, active = sel != null) { sel = null }   // a tap anywhere else closes it
     val textCol = if (c.isLight) rgba(15, 23, 42, .55f) else rgba(255, 255, 255, .42f)
     val grid = if (c.isLight) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .07f)
     val tipBg = if (c.isLight) rgba(15, 23, 42, .82f) else rgba(0, 0, 0, .78f)
@@ -182,6 +191,7 @@ internal fun CompareCard(fin: Finance) {
                 Modifier
                     .fillMaxWidth()
                     .height(190.dp)
+                    .onGloballyPositioned { chartBounds = it.boundsInRoot() }
                     .pointerInput(data) {
                         detectTapGestures { o ->
                             val k = density
@@ -223,15 +233,15 @@ internal fun CompareCard(fin: Finance) {
                     )
                     nc.drawText(d.label, cx * k, (h - 10f) * k, lp)
                 }
-                val s = sel
-                if (s != null) {
+                val s = sel ?: lastSel
+                if (s != null && tipA > 0.01f) {
                     val d = data[s]
                     val cx = padL + (s + 0.5f) * groupW
                     val label = "د: ${Fa.compact(d.income)} | ه: ${Fa.compact(d.expense)}"
-                    val tp = chartPaint(Color.White, 10f, k, true, Paint.Align.CENTER)
+                    val tp = chartPaint(Color.White, 10f, k, true, Paint.Align.CENTER).apply { alpha = (255 * tipA).toInt() }
                     val tw = tp.measureText(label) / k + 16f
                     val tx = max(4f, min(cx - tw / 2f, w - tw - 4f))
-                    roundRectPx(tipBg, tx * k, 2f * k, tw * k, 22f * k, 5f * k)
+                    roundRectPx(tipBg.copy(alpha = tipBg.alpha * tipA), tx * k, 2f * k, tw * k, 22f * k, 5f * k)
                     nc.drawText(label, (tx + tw / 2f) * k, 16f * k, tp)
                 }
             }
