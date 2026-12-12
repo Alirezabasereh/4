@@ -1,6 +1,14 @@
 package com.finora.app.ui.home
 
 import androidx.compose.foundation.background
+import com.finora.app.ui.common.tapAnywhere
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,7 +55,10 @@ fun HomeScreen(
     onDeleteTransaction: (Transaction) -> Unit,
     onAddAccount: () -> Unit,
     onOpenProfile: () -> Unit,
-    onFullReport: () -> Unit
+    onFullReport: () -> Unit,
+    onGoPace: () -> Unit = {},
+    onGoHealth: () -> Unit = {},
+    scrollToTopTick: Int = 0
 ) {
     val c = Finora.colors
     val data by controller.data.collectAsState()
@@ -57,7 +68,17 @@ fun HomeScreen(
     val viewing by controller.viewingMonthKey.collectAsState()
     val tick by controller.tick.collectAsState()
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val scroll = rememberScrollState()
+    val initialTick = androidx.compose.runtime.remember { scrollToTopTick }   // only react to taps made AFTER this page appeared
+    LaunchedEffect(scrollToTopTick) { if (scrollToTopTick != initialTick) scroll.animateScrollTo(0, tween(450, easing = EaseOutCubic)) }
+    var chipsBounds by remember { mutableStateOf<Rect?>(null) }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            // tapping anywhere except the account chips leaves the «selected account» view
+            .tapAnywhere(heroAcct) { pos -> if (heroAcct != null && chipsBounds?.contains(pos) != true) controller.setHeroAccount(null) }
+    ) {
         val screenWidth = maxWidth.value
         val fin = remember(data, exclude, viewing, tick) {
             Finance(data, controller.zone, System.currentTimeMillis(), exclude, viewing)
@@ -66,12 +87,12 @@ fun HomeScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 106.dp)
         ) {
             // ── topbar ──
             Row(
-                Modifier.fillMaxWidth().height(64.6.dp).padding(top = 4.dp),
+                Modifier.fillMaxWidth().heightIn(min = 64.6.dp).padding(top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -86,7 +107,7 @@ fun HomeScreen(
                     )
                     Column {
                         FText("خوش اومدی 👋", 15.2f, Modifier.padding(bottom = 4.dp), color = c.muted)
-                        FText(data.profile.name, 27.2f, lineHeight = 32.64f, maxLines = 1)
+                        FText(data.profile.name, 27.2f, Modifier.padding(bottom = 6.dp), lineHeight = 32.64f, maxLines = 1)
                     }
                 }
                 val btnShape = RoundedCornerShape(18.dp)
@@ -110,7 +131,8 @@ fun HomeScreen(
                 HeroCard(
                     fin = fin, heroAccountId = heroAcct, screenWidth = screenWidth,
                     onSelectAccount = { id -> controller.setHeroAccount(if (id == heroAcct) null else id) },
-                    onAddAccount = onAddAccount, onOpenToday = {}, onOpenHealth = {}
+                    onAddAccount = onAddAccount, onOpenToday = onGoPace, onOpenHealth = onGoHealth,
+                    onChipsBounds = { chipsBounds = it }
                 )
             }
             Column(Modifier.padding(top = 16.dp)) {
