@@ -1,6 +1,11 @@
 package com.finora.app.ui.budget
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -205,86 +210,109 @@ fun LoansSection(fin: Finance, a: BudgetActions) {
     }
 }
 
+/**
+ * `.loan-card` — follows the web's width tiers exactly (356–380 / 380–400 / 400–420 / 410–460 / ≥438 …):
+ * badge sizes, stat / amount fonts, counter + pay-button widths.
+ */
 @Composable
 private fun LoanCard(l: LoanItem, a: BudgetActions) {
     val c = Finora.colors
+    val w = LocalConfiguration.current.screenWidthDp
     val accent = LOAN_ACCENTS[l.index % LOAN_ACCENTS.size]
     val shape = RoundedCornerShape(26.dp)
     val done = l.isDone
+    // CSS tiers (viewport width)
+    val statValueSize = if (w < 400) 12f else if (w < 420) 14f else 16f
+    val amountsSize = if (w < 380) 10f else if (w < 400) 11f else if (w < 420) 12f else 12.8f
+    val payFont = if (w < 380) 10f else if (w < 410) 12f else if (w < 460) 12.5f else if (w < 480) 14f else 15f
+    val payFrac = if (w < 410) .5f else if (w < 480) .45f else .4f
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(if (c.isLight) Color.White else rgba(255, 255, 255, .04f))
-            .drawBehind { circleGlow(size.width - 20.dp.toPx(), 40.dp.toPx(), 65.dp.toPx(), accent.third.copy(alpha = accent.third.alpha * .55f), .9f) }
+            // .loan-glow: 130px blob at top:-30 / right:-30
+            .drawBehind { circleGlow(size.width - 35.dp.toPx(), 35.dp.toPx(), 65.dp.toPx(), accent.third.copy(alpha = accent.third.alpha * .55f), .9f) }
             .border(1.dp, if (done) c.good.copy(alpha = .35f) else (if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .08f)), shape)
             .padding(21.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FText(l.title, 16.8f, weight = FontWeight.Black, lineHeight = 20.16f, maxLines = 1)
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                FText(l.title, 16.8f, weight = FontWeight.Black, lineHeight = 20.16f)          // long titles wrap
+                Row(horizontalArrangement = Arrangement.spacedBy(if (w >= 438) 6.dp else 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     val badgeCol = if (done) c.good else c.warn
-                    Pill(l.statusBadge, badgeCol, if (done) FaGlyph.CIRCLE_CHECK else FaGlyph.CIRCLE_HALF_STROKE, false)
+                    Pill(l.statusBadge, badgeCol, if (done) FaGlyph.CIRCLE_CHECK else FaGlyph.CIRCLE_HALF_STROKE, false, w)
                     val due = l.dueBadge
-                    if (due != null) Pill(due, c.accent2, FaGlyph.CALENDAR, true)
+                    if (due != null) Pill(due, c.accent2, FaGlyph.CALENDAR, true, w)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SquareIconButton(FaGlyph.PEN_TO_SQUARE, c.accent2, 34, 10, border = true) { a.onEditLoan(l.id) }
+                if (!done) SquareIconButton(FaGlyph.PEN_TO_SQUARE, c.accent2, 34, 10, border = true) { a.onEditLoan(l.id) }
                 SquareIconButton(FaGlyph.TRASH, c.bad, 36, 12) { a.onDeleteLoan(l.id) }
             }
         }
         // stats
         Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Stat("هر قسط", l.installmentText, Modifier.weight(1f))
-            Stat("تعداد کل", l.totalCountText, Modifier.weight(1f))
-            Stat("مبلغ کل", l.totalText, Modifier.weight(1f))
+            Stat("هر قسط", l.installmentText, Modifier.weight(1f), statValueSize)
+            Stat("تعداد کل", l.totalCountText, Modifier.weight(1f), statValueSize)
+            Stat("مبلغ کل", l.totalText, Modifier.weight(1f), statValueSize)
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             FText("پیشرفت بازپرداخت", 13.12f, color = c.muted)
-            FText(l.pctText, 15.2f, weight = FontWeight.ExtraBold, color = c.accent2)
+            FText(l.pctText, 15.2f, weight = FontWeight.ExtraBold, color = if (done) c.good else c.accent2)
         }
         Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
             ProgressBar(l.pct / 100f, accent.first, 10, colorEnd = accent.second)
         }
+        // paid / remaining: two flex items that wrap instead of running into each other
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FText("پرداخت شده:", 11f, color = c.muted, lineHeight = 17f)
-                FText(com.finora.app.util.Fa.money(l.paid), 11f, weight = FontWeight.Bold, color = c.text, lineHeight = 17f)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FText("باقی‌مانده:", 11f, color = c.muted, lineHeight = 17f)
-                FText(if (done) "تسویه" else com.finora.app.util.Fa.money(l.remaining), 11f, weight = FontWeight.Bold, color = if (done) c.good else c.bad, lineHeight = 17f)
-            }
+            AmountSpan("پرداخت شده: ", com.finora.app.util.Fa.money(l.paid), c.text, amountsSize, Modifier.weight(1f, fill = false))
+            AmountSpan(
+                "باقی‌مانده: ", if (done) "تسویه" else com.finora.app.util.Fa.money(l.remaining), if (done) c.good else c.bad, amountsSize,
+                Modifier.weight(1f, fill = false).padding(start = 8.dp)
+            )
         }
-        if (!done) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                val paidMonth = l.monthPays > 0
-                // pay-next (first child → right in RTL)
-                val shapeBtn = RoundedCornerShape(14.dp)
-                val btnCol = if (paidMonth) c.good else c.text
-                Row(
-                    Modifier
-                        .height(38.dp).clip(shapeBtn)
-                        .background(if (paidMonth) c.good.copy(alpha = .12f) else (if (c.isLight) rgba(15, 23, 42, .06f) else rgba(255, 255, 255, .08f)))
-                        .then(if (paidMonth) Modifier.border(1.dp, c.good.copy(alpha = .32f), shapeBtn) else Modifier)
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { a.onPayLoan(l.id) }
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (paidMonth) FaIcon(FaGlyph.CHECK, 12f, color = c.good)
-                    FText(l.payButtonText, 12f, weight = FontWeight.Bold, color = btnCol, maxLines = 1, softWrap = false)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CountBtn("−") { a.onLoanCount(l.id, -1) }
-                    val sh = RoundedCornerShape(10.dp)
-                    Box(
-                        Modifier.size(width = 70.dp, height = 37.dp).clip(sh).background(if (c.isLight) rgba(15, 23, 42, .05f) else rgba(255, 255, 255, .06f))
-                            .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .08f), sh),
-                        contentAlignment = Alignment.Center
-                    ) { FText(l.counterText, 14.4f, weight = FontWeight.ExtraBold, align = TextAlign.Center, maxLines = 1, softWrap = false) }
-                    CountBtn("+") { a.onLoanCount(l.id, 1) }
+        if (done) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
+                FText("🎉 این وام کاملا پرداخت شده!", 15.2f, weight = FontWeight.ExtraBold, color = c.good, align = TextAlign.Center)
+            }
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val total = maxWidth
+                val gap = 8.dp
+                val btnW = minOf(total * payFrac, (total - gap) / 2)
+                val counterW = minOf(total * 0.5f, total - gap - btnW)
+                val side = ((counterW.value - 12f - 70f) / 2f).coerceIn(26f, 34f)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    // first child → right side in RTL: the counter  (− · paid / total · +)
+                    Row(Modifier.width(counterW), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CountBtn("−", side, l.paidCount <= 0) { a.onLoanCount(l.id, -1) }
+                        val sh = RoundedCornerShape(10.dp)
+                        Box(
+                            Modifier.widthIn(min = 70.dp).clip(sh).background(if (c.isLight) rgba(15, 23, 42, .05f) else rgba(255, 255, 255, .06f))
+                                .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .08f), sh).padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) { FText(l.counterText, 14.4f, weight = FontWeight.ExtraBold, align = TextAlign.Center, maxLines = 1, softWrap = false) }
+                        CountBtn("+", side, l.paidCount >= l.totalCount) { a.onLoanCount(l.id, 1) }
+                    }
+                    // pay next (last child → left side in RTL)
+                    val paidMonth = l.monthPays > 0
+                    val shapeBtn = RoundedCornerShape(14.dp)
+                    Row(
+                        Modifier
+                            .width(btnW)
+                            .clip(shapeBtn)
+                            .then(
+                                if (paidMonth) Modifier.background(c.good.copy(alpha = .12f)).border(1.dp, c.good.copy(alpha = .32f), shapeBtn)
+                                else Modifier.drawBehind { drawRect(cssLinearGradient(135f, size.width, size.height, 0f to accent.first, 1f to accent.second)) }
+                            )
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { a.onPayLoan(l.id) }
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FaIcon(FaGlyph.CHECK, payFont, color = if (paidMonth) c.good else Color.White)
+                        FText(l.payButtonText, payFont, weight = FontWeight.Bold, color = if (paidMonth) c.good else Color.White, align = TextAlign.Center, lineHeight = payFont * 1.3f)
+                    }
                 }
             }
         }
@@ -292,39 +320,62 @@ private fun LoanCard(l: LoanItem, a: BudgetActions) {
 }
 
 @Composable
-private fun CountBtn(label: String, onClick: () -> Unit) {
+private fun AmountSpan(label: String, value: String, valueColor: Color, size: Float, modifier: Modifier) {
+    val c = Finora.colors
+    androidx.compose.foundation.text.BasicText(
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(label)
+            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = valueColor)) { append(value) }
+        },
+        modifier,
+        style = androidx.compose.ui.text.TextStyle(
+            color = c.muted, fontSize = androidx.compose.ui.unit.TextUnit(size, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontFamily = com.finora.app.ui.theme.Vazir, lineHeight = androidx.compose.ui.unit.TextUnit(size * 1.5f, androidx.compose.ui.unit.TextUnitType.Sp)
+        )
+    )
+}
+
+@Composable
+private fun CountBtn(label: String, sideDp: Float, disabled: Boolean, onClick: () -> Unit) {
     val c = Finora.colors
     val sh = RoundedCornerShape(11.dp)
     Box(
-        Modifier.size(width = 29.5.dp, height = 34.dp).clip(sh).background(if (c.isLight) rgba(15, 23, 42, .06f) else rgba(255, 255, 255, .08f))
+        Modifier.size(width = sideDp.dp, height = 34.dp).alpha(if (disabled) .3f else 1f).clip(sh).background(if (c.isLight) rgba(15, 23, 42, .06f) else rgba(255, 255, 255, .08f))
             .border(1.dp, if (c.isLight) rgba(15, 23, 42, .12f) else rgba(255, 255, 255, .10f), sh)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            .clickable(enabled = !disabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) { FText(label, 16f, weight = FontWeight.Bold, align = TextAlign.Center) }
 }
 
 @Composable
-private fun Pill(text: String, color: Color, glyph: String, regular: Boolean) {
+private fun Pill(text: String, color: Color, glyph: String, regular: Boolean, w: Int) {
     val shape = RoundedCornerShape(99.dp)
+    // .loan-status-badge / .loan-due-badge: < 390 → .64rem · 390–437 → .68rem · ≥ 438 → .75rem at a fixed 120px width
+    val size = if (w < 390) 10.24f else if (w < 438) 10.88f else 12f
+    val padH = if (w < 390) 6.dp else if (w < 438) 7.dp else 9.dp
+    val gap = if (w < 390) 3.dp else if (w < 438) 4.dp else 5.dp
     Row(
-        Modifier.clip(shape).background(color.copy(alpha = if (regular) .12f else .14f)).border(1.dp, color.copy(alpha = .22f), shape).padding(horizontal = 7.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
+        Modifier
+            .then(if (w >= 438) Modifier.width(120.dp) else Modifier)
+            .clip(shape).background(color.copy(alpha = if (regular) .12f else .14f)).border(1.dp, color.copy(alpha = .22f), shape)
+            .padding(horizontal = padH, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically
     ) {
-        FaIcon(glyph, 10.88f, color = color, regular = regular)
-        FText(text, 10.88f, weight = FontWeight.Bold, color = color, lineHeight = 17f, maxLines = 1, softWrap = false)
+        FaIcon(glyph, size, color = color, regular = regular)
+        FText(text, size, weight = FontWeight.Bold, color = color, lineHeight = size * 1.5f, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-private fun Stat(label: String, value: String, modifier: Modifier) {
+private fun Stat(label: String, value: String, modifier: Modifier, valueSize: Float = 12f) {
     val c = Finora.colors
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier.clip(shape).background(if (c.isLight) c.surface else rgba(255, 255, 255, .05f))
-            .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .07f), shape).padding(12.dp),
+            .border(1.dp, if (c.isLight) rgba(15, 23, 42, .10f) else rgba(255, 255, 255, .07f), shape).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         FText(label, 11.52f, color = c.muted, lineHeight = 11.52f, maxLines = 1)
-        FText(value, 12f, weight = FontWeight.ExtraBold, lineHeight = 14.4f, maxLines = 1, softWrap = false)
+        FText(value, valueSize, weight = FontWeight.ExtraBold, lineHeight = valueSize * 1.2f, maxLines = 1, softWrap = false)
     }
 }
