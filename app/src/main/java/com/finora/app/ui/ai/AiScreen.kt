@@ -66,7 +66,7 @@ import kotlin.math.sqrt
 
 /** «دستیار مالی AI» — Smart Insights list, the «تحلیل هوشمند» card and the chat teaser. */
 @Composable
-fun AiScreen(controller: AppController, onProfile: () -> Unit) {
+fun AiScreen(controller: AppController, onProfile: () -> Unit, scrollToTopTick: Int = 0) {
     val c = Finora.colors
     val data by controller.data.collectAsState()
     val exclude by controller.excludeLoans.collectAsState()
@@ -76,11 +76,17 @@ fun AiScreen(controller: AppController, onProfile: () -> Unit) {
     val insights = remember(fin) { fin.smartInsights() }
     val analysis = remember(fin) { fin.analysisInsight() }
 
+    val scroll = rememberScrollState()
+    val initialTick = androidx.compose.runtime.remember { scrollToTopTick }   // only react to taps made AFTER this page appeared
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick != initialTick) scroll.animateScrollTo(0, tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(start = 14.dp, top = 18.dp, end = 14.dp, bottom = 106.dp)
     ) {
         // page head (same as the other pages)
