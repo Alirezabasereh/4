@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_overview_label">فینورا جامع</string>
+    <string name="widget_overview_desc">همه‌چیز در یک نگاه: حلقه‌ی مصرف بودجه، درآمد و هزینه‌ی ماه، روند ۷ روز اخیر و دکمه‌های ثبت هزینه و گزارش‌ها.</string>
+    <string name="widget_balance_label">موجودی کل</string>
+    <string name="widget_balance_desc">موجودی کل با نمودار روند ماه و درآمد و هزینه‌ی ماهانه.</string>
+    <string name="widget_ring_label">پیشرفت ماه</string>
+    <string name="widget_ring_desc">حلقه‌ی مصرف بودجه‌ی ماه با مبلغ باقی‌مانده.</string>
+    <string name="widget_week_label">هفته جاری</string>
+    <string name="widget_week_desc">هزینه‌ی روزانه‌ی هفته به‌همراه جمع درآمد و هزینه.</string>
+    <string name="widget_budget_bar_label">بودجه ماه</string>
+    <string name="widget_budget_bar_desc">نوار مصرف بودجه‌ی ماه با مبلغ خرج‌شده و سقف.</string>
+    <string name="widget_today_label">خلاصه امروز</string>
+    <string name="widget_today_desc">درآمد و هزینه‌ی امروز و سقف مجاز امروز.</string>
+    <string name="widget_top_cats_label">بیشترین هزینه‌ها</string>
+    <string name="widget_top_cats_desc">نمودار دونات و سه دسته‌ی پرخرج این ماه.</string>
+    <string name="widget_insight_label">بینش مالی</string>
+    <string name="widget_insight_desc">تحلیل هوشمند از وضعیت مالی این ماه.</string>
+    <string name="widget_pace_label">مسیر ماه</string>
+    <string name="widget_pace_desc">مسیر هزینه‌ها در برابر مسیر ایده‌آل و پیش‌بینی پایان ماه.</string>
+    <string name="widget_health_label">سلامت مالی</string>
+    <string name="widget_health_desc">امتیاز سلامت مالی از ۱۰۰.</string>
+    <string name="widget_quick_label">دسترسی سریع</string>
+    <string name="widget_quick_desc">دکمه‌های ثبت هزینه، ثبت درآمد، گزارش‌ها و بودجه.</string>
+</resources>
