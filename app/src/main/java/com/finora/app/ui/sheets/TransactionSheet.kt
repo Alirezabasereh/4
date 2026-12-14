@@ -95,7 +95,7 @@ private sealed class Dlg {
 
 /** The "ثبت تراکنش" / "ویرایش تراکنش" modal. */
 @Composable
-fun TransactionSheet(controller: AppController, editing: Transaction?, onClose: () -> Unit) {
+fun TransactionSheet(controller: AppController, editing: Transaction?, presetType: String? = null, onClose: () -> Unit) {
     val c = Finora.colors
     val data by controller.data.collectAsState()
     val svc = controller.transactions
@@ -128,6 +128,8 @@ fun TransactionSheet(controller: AppController, editing: Transaction?, onClose: 
         val valid = data.categories.filter { it.type == t }
         if (valid.none { it.key == category }) category = valid.firstOrNull()?.key ?: category
     }
+    // opened from a widget shortcut («ثبت درآمد»)
+    LaunchedEffect(Unit) { if (editing == null && presetType != null && presetType != type) setType(presetType) }
 
     LaunchedEffect(note, type) {
         suggestionDismissed = false
