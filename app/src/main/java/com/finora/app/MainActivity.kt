@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     /** finora://auth-callback#access_token=...&type=recovery  (password-reset e-mail link) */
     private fun handleIntent(i: Intent?) {
+        i?.getStringExtra("widget_target")?.let { controller.openTarget(it); i.removeExtra("widget_target") }
         val uri = i?.data ?: return
         if (uri.scheme == "finora" && uri.host == "auth-callback") {
             val raw = uri.encodedFragment ?: uri.encodedQuery
