@@ -170,18 +170,30 @@ class AppController(
         store.set(Keys.THEME_MODE, mode)
         store.set(Keys.THEME, if (mode == "light") "light" else "dark")
         sync.onLocalChange(Keys.THEME)
+        onDataChanged?.invoke()
     }
 
     // ───────────── data ─────────────
 
     fun reloadData() {
         _data.value = DataParser.parse(store)
+        onDataChanged?.invoke()
     }
+
+    /** Set by the Application: refreshes the home-screen widgets after the data / theme / session changed. */
+    var onDataChanged: (() -> Unit)? = null
+
+    // ───────────── deep links from the home-screen widgets ─────────────
+    private val _pendingTarget = MutableStateFlow<String?>(null)
+    val pendingTarget: StateFlow<String?> = _pendingTarget
+    /** "home" | "analytics" | "analytics:pace" | "analytics:health" | "budget" | "ai" | "profile" | "add_expense" | "add_income" */
+    fun openTarget(target: String?) { _pendingTarget.value = target }
 
     // ───────────── session plumbing ─────────────
 
     private fun setSession(s: Session?) {
         session = s
+        onDataChanged?.invoke()
         if (s == null) {
             store.remove(Keys.SB_SESSION)
             _user.value = null
