@@ -59,6 +59,24 @@ fun MainShell(controller: AppController) {
     var topTick by remember { mutableStateOf(0) }
     // a section of the analytics page to scroll to after switching to it: "", "pace" or "health"
     var analyticsTarget by remember { mutableStateOf("") }
+    var sheetPreset by remember { mutableStateOf<String?>(null) }
+    // a tap on a home-screen widget: jump to the page / open the add sheet it points at
+    val widgetTarget by controller.pendingTarget.collectAsState()
+    LaunchedEffect(widgetTarget) {
+        val t = widgetTarget ?: return@LaunchedEffect
+        when (t) {
+            "home" -> pageName = NavPage.HOME.name
+            "analytics" -> pageName = NavPage.ANALYTICS.name
+            "analytics:pace" -> { analyticsTarget = "pace"; pageName = NavPage.ANALYTICS.name }
+            "analytics:health" -> { analyticsTarget = "health"; pageName = NavPage.ANALYTICS.name }
+            "budget" -> pageName = NavPage.BUDGET.name
+            "ai" -> pageName = NavPage.AI.name
+            "profile" -> { if (pageName != "PROFILE") backPage = pageName; pageName = "PROFILE" }
+            "add_expense", "add" -> { sheetPreset = "expense"; sheet = "add" }
+            "add_income" -> { sheetPreset = "income"; sheet = "add" }
+        }
+        controller.openTarget(null)
+    }
 
     Box(Modifier.fillMaxSize().appBackdrop(c.isLight)) {
         when (page) {
@@ -137,7 +155,7 @@ fun MainShell(controller: AppController) {
         )
 
         if (sheet == "add") {
-            TransactionSheet(controller, null) { sheet = "" }
+            TransactionSheet(controller, null, presetType = sheetPreset) { sheet = ""; sheetPreset = null }
         } else if (sheet.startsWith("edit:")) {
             val id = sheet.removePrefix("edit:")
             val t = data.transactions.firstOrNull { it.id == id }
