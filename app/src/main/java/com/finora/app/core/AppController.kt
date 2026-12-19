@@ -5,6 +5,7 @@ import com.finora.app.data.AppData
 import com.finora.app.data.DataParser
 import com.finora.app.data.Ledger
 import com.finora.app.finance.BudgetService
+import com.finora.app.finance.GoalService
 import com.finora.app.finance.TransactionService
 import com.finora.app.finance.TxFilters
 import com.finora.app.finance.TxInput
@@ -87,11 +88,20 @@ class AppController(
     /** write side (month roll-over, archive, persistence); every synced write schedules a cloud save */
     val ledger: Ledger = Ledger(store, zone, nowMillis) { key -> sync.onLocalChange(key) }
 
+    private val _notice = MutableStateFlow<String?>(null)
+    /** a message to show once (the web's alert() after money was cut from the goals automatically) */
+    val notice: StateFlow<String?> = _notice
+    private fun postNotice(text: String) { _notice.value = _notice.value?.let { it + "\n" + text } ?: text }
+    fun clearNotice() { _notice.value = null }
+
+    /** goals as reserves inside accounts: add / withdraw / spend, automatic cuts when a balance drops */
+    val goals: GoalService = GoalService(store, ledger, zone, nowMillis, { key -> sync.onLocalChange(key) }, ::postNotice)
+
     /** add / edit / delete transactions */
-    val transactions: TransactionService = TransactionService(store, ledger, zone, nowMillis) { key -> sync.onLocalChange(key) }
+    val transactions: TransactionService = TransactionService(store, ledger, goals, zone, nowMillis) { key -> sync.onLocalChange(key) }
 
     /** category / budget / goal / loan / account / transfer actions of the budget page */
-    val budget: BudgetService = BudgetService(store, ledger, zone, nowMillis) { key -> sync.onLocalChange(key) }
+    val budget: BudgetService = BudgetService(store, ledger, goals, zone, nowMillis) { key -> sync.onLocalChange(key) }
 
     /** run an action of [budget], then refresh what the screens show */
     fun <T> mutate(block: BudgetService.() -> T): T {
@@ -150,6 +160,7 @@ class AppController(
     /** month roll-over + archive upkeep (web: boot() / month watcher) */
     fun runBootTasks() {
         val crossed = ledger.bootTasks()
+        goals.normalizeStored()
         reloadData()
         if (crossed) _viewingMonthKey.value = null
         _tick.value = _tick.value + 1
@@ -481,6 +492,7 @@ class AppController(
             putSynced(Keys.TRANSACTIONS, it.toString())
             ledger.persistTransactions(ledger.liveTransactions())   // normalises + refreshes the current month's archive entry
         }
+        goals.normalizeStored()   // an old backup's goals (plain «saved») become reserves
         _viewingMonthKey.value = null
         reloadData()
         _tick.value = _tick.value + 1
