@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.finora.app.data.Account
 import com.finora.app.finance.Banks
 import com.finora.app.finance.Finance
+import com.finora.app.finance.goalReservedTotal
 import com.finora.app.finance.heroHealth
 import com.finora.app.finance.heroToday
 import com.finora.app.ui.common.AcctChip
@@ -88,6 +89,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 private val FREE_COLOR = Color(0xFF94A3B8)
+private val GOALS_COLOR = Color(0xFF18E6A6)
 private val EaseOutCubic = Easing { f -> 1f - (1f - f).pow(3) }
 
 private fun mixOver(c: Color, a: Float, base: Color): Color =
@@ -114,12 +116,18 @@ fun HeroCard(
     val archived = fin.isViewingArchive
     val ab = remember(data, fin.nowMillis) { fin.accountBalances() }
 
+    // money set aside for goals (the «🎯 اهداف» chip exists only while it is > 0)
+    val goalsRes = remember(data, fin.nowMillis) { fin.goalReservedTotal() }
     var sel: String? = if (archived) null else heroAccountId
     if (sel != null) {
-        val bad = if (sel == "free") data.accounts.isEmpty() else !ab.map.containsKey(sel)
+        val bad = when (sel) {
+            "free" -> data.accounts.isEmpty()
+            "goals" -> !(goalsRes > 0)
+            else -> !ab.map.containsKey(sel)
+        }
         if (bad) sel = null
     }
-    val selAccount: Account? = if (sel != null && sel != "free") data.accounts.firstOrNull { it.id == sel } else null
+    val selAccount: Account? = if (sel != null && sel != "free" && sel != "goals") data.accounts.firstOrNull { it.id == sel } else null
 
     val contentW = screenWidth - 28f - 34f
     val borderColor = if (c.isLight) rgba(90, 73, 242, .22f) else rgba(255, 255, 255, .10f)
@@ -157,7 +165,8 @@ fun HeroCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.Start) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val tint = if (selAccount != null) parseHex(selAccount.color).copy(alpha = .2f)
-                    else if (sel == "free") FREE_COLOR.copy(alpha = .2f) else c.accent2.copy(alpha = .12f)
+                    else if (sel == "free") FREE_COLOR.copy(alpha = .2f)
+                    else if (sel == "goals") GOALS_COLOR.copy(alpha = .2f) else c.accent2.copy(alpha = .12f)
                     Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(tint), contentAlignment = Alignment.Center) {
                         if (sel == null) {
                             FaIcon(FaGlyph.WALLET, 12.8f, color = c.accent2)
@@ -167,12 +176,13 @@ fun HeroCard(
                             if (logo != null) {
                                 Image(painterResource(logo), null, Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(Color.White), contentScale = ContentScale.Fit)
                             } else {
-                                FText(selAccount?.icon ?: "👛", 15.2f, lineHeight = 15.2f)
+                                FText(selAccount?.icon ?: (if (sel == "goals") "🎯" else "👛"), 15.2f, lineHeight = 15.2f)
                             }
                         }
                     }
                     val labelText = when {
                         sel == null -> "موجودی کل"
+                        sel == "goals" -> "از موجودی کل، برای هدف‌ها"
                         selAccount != null -> if (Regex("^(کارت|حساب|بانک)").containsMatchIn(selAccount.name)) "موجودی ${selAccount.name}" else "موجودی کارت ${selAccount.name}"
                         else -> "موجودی بدون حساب"
                     }
@@ -181,6 +191,7 @@ fun HeroCard(
                 val value = when {
                     sel == null -> fin.balance()
                     sel == "free" -> ab.free
+                    sel == "goals" -> goalsRes.toDouble()
                     else -> ab.map[sel] ?: 0.0
                 }
                 BalanceValue(Fa.plainMoney(value), 0.11f * contentW, available = contentW - 92f - 10f, negative = value < 0)
@@ -203,6 +214,11 @@ fun HeroCard(
                     if (data.accounts.isNotEmpty() && (Fa.roundHalfUp(ab.free) != 0L || sel == "free")) {
                         AcctChip("بدون حساب", FREE_COLOR, sel == "free", onClick = { onSelectAccount("free") }) {
                             AcctIcon("👛", FREE_COLOR, null)
+                        }
+                    }
+                    if (goalsRes > 0) {
+                        AcctChip("اهداف", GOALS_COLOR, sel == "goals", onClick = { onSelectAccount("goals") }) {
+                            AcctIcon("🎯", GOALS_COLOR, null)
                         }
                     }
                     AcctChip(if (data.accounts.isNotEmpty()) "کارت جدید" else "افزودن کارت / حساب", c.accent1, false, add = true, onClick = onAddAccount) {
