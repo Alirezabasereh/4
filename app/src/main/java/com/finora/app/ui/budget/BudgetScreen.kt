@@ -50,6 +50,8 @@ import com.finora.app.finance.BudgetItem
 import com.finora.app.finance.Finance
 import com.finora.app.finance.TransferRow
 import com.finora.app.finance.accountRows
+import com.finora.app.finance.goalReservedTotal
+import com.finora.app.finance.goalReserves
 import com.finora.app.finance.budgetItems
 import com.finora.app.finance.recentTransfers
 import com.finora.app.ui.common.AcctIcon
@@ -59,6 +61,7 @@ import com.finora.app.ui.common.FaGlyph
 import com.finora.app.ui.common.FaIcon
 import com.finora.app.ui.common.GlassCard
 import com.finora.app.ui.common.ProfileAvatar
+import com.finora.app.ui.common.ReserveLine
 import com.finora.app.ui.common.Wrap
 import com.finora.app.ui.common.boxShadow
 import com.finora.app.ui.common.cssLinearGradient
@@ -115,7 +118,7 @@ fun BudgetScreen(controller: AppController, actions: BudgetActions = BudgetActio
         AccountsSection(fin, actions)
         CategoriesSection(fin, actions)
         BudgetsSection(fin, actions)
-        GoalsSection(fin, actions)
+        GoalsSection(fin, actions, controller.defaultTxAccount())
         LoansSection(fin, actions)
     }
 }
@@ -133,7 +136,10 @@ class BudgetActions(
     val onSaveBudget: (String, String) -> Unit = { _, _ -> },
     val onAddGoal: () -> Unit = {},
     val onDeleteGoal: (String) -> Unit = {},
-    val onContributeGoal: (String, Long) -> Unit = { _, _ -> },
+    /** goal id, amount, account id ("" = no account) */
+    val onContributeGoal: (String, Long, String) -> Boolean = { _, _, _ -> true },
+    val onWithdrawGoal: (String, Long) -> Boolean = { _, _ -> true },
+    val onSpendGoal: (String) -> Unit = {},
     val onAddLoan: () -> Unit = {},
     val onEditLoan: (String) -> Unit = {},
     val onDeleteLoan: (String) -> Unit = {},
@@ -217,6 +223,8 @@ private fun AccountsSection(fin: Finance, a: BudgetActions) {
     val rows = remember(fin) { fin.accountRows() }
     val ab = remember(fin) { fin.accountBalances() }
     val transfers = remember(fin) { fin.recentTransfers() }
+    val freeReserved = remember(fin) { fin.goalReserves()[""] ?: 0L }
+    val goalsTotal = remember(fin) { fin.goalReservedTotal() }
     SectionCard {
         Column(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column {
@@ -264,11 +272,22 @@ private fun AccountsSection(fin: Finance, a: BudgetActions) {
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (r in rows) AccountCard(r, a)
-                FreeAccountCard(ab.free)
+                FreeAccountCard(ab.free, freeReserved)
             }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 FText("موجودی کل", 14.4f, color = c.muted)
                 FText(Fa.money(ab.total), 16f, weight = FontWeight.ExtraBold)
+            }
+            if (goalsTotal > 0L) {
+                // the two extra totals only appear while money is set aside for goals
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    FText("کنار گذاشته برای هدف‌ها", 14.4f, color = c.muted)
+                    FText(Fa.money(goalsTotal), 16f, weight = FontWeight.ExtraBold)
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    FText("قابل خرج", 14.4f, color = c.muted)
+                    FText(Fa.money(ab.total - goalsTotal), 16f, weight = FontWeight.ExtraBold)
+                }
             }
         }
         if (transfers.isNotEmpty()) {
@@ -299,6 +318,7 @@ private fun AccountCard(r: AccountRow, a: BudgetActions) {
                 SquareIconButton(FaGlyph.TRASH, c.bad, 36, 12) { a.onDeleteAccount(acc.id) }
             }
         }
+        ReserveLine(r.reserved, r.balance)
         if (acc.loanDefault) {
             Row(
                 Modifier.clip(RoundedCornerShape(99.dp)).background(c.accent2.copy(alpha = .14f)).padding(horizontal = 12.dp, vertical = 5.dp),
@@ -327,10 +347,10 @@ fun AcctBigIcon(icon: String, color: Color, bankId: String?) {
 }
 
 @Composable
-private fun FreeAccountCard(free: Double) {
+private fun FreeAccountCard(free: Double, reserved: Long) {
     val c = Finora.colors
     val shape = RoundedCornerShape(22.dp)
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -343,16 +363,19 @@ private fun FreeAccountCard(free: Double) {
                 )
             }
             .padding(13.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(if (c.isLight) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .10f)), contentAlignment = Alignment.Center) {
-            FText("👛", 18.4f, lineHeight = 18.4f)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(if (c.isLight) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .10f)), contentAlignment = Alignment.Center) {
+                FText("👛", 18.4f, lineHeight = 18.4f)
+            }
+            Column(Modifier.weight(1f)) {
+                FText("بدون حساب", 17f, weight = FontWeight.ExtraBold, lineHeight = 24f)
+                FText("به هیچ کارتی اختصاص داده نشده", 13.44f, Modifier.padding(top = 2.dp), color = c.muted, lineHeight = 22f)
+                FText(Fa.money(free), 15.5f, Modifier.padding(top = 8.dp), FontWeight.ExtraBold, if (free < 0) c.bad else c.text, lineHeight = 23f, maxLines = 1, softWrap = false)
+            }
         }
-        Column(Modifier.weight(1f)) {
-            FText("بدون حساب", 17f, weight = FontWeight.ExtraBold, lineHeight = 24f)
-            FText("به هیچ کارتی اختصاص داده نشده", 13.44f, Modifier.padding(top = 2.dp), color = c.muted, lineHeight = 22f)
-            FText(Fa.money(free), 15.5f, Modifier.padding(top = 8.dp), FontWeight.ExtraBold, if (free < 0) c.bad else c.text, lineHeight = 23f, maxLines = 1, softWrap = false)
-        }
+        ReserveLine(reserved, free)
     }
 }
 
