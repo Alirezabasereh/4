@@ -48,6 +48,7 @@ import com.finora.app.finance.Jd
 import com.finora.app.finance.TxInput
 import com.finora.app.finance.TxResult
 import com.finora.app.finance.accountBalanceLabel
+import com.finora.app.finance.availableFor
 import com.finora.app.ui.common.AcctChip
 import com.finora.app.ui.common.AcctIcon
 import com.finora.app.ui.common.FText
@@ -226,9 +227,14 @@ fun TransactionSheet(controller: AppController, editing: Transaction?, presetTyp
                     val acc = data.accounts.firstOrNull { it.id == account }
                     val bal = if (acc != null) (balances.map[acc.id] ?: 0.0) else balances.free
                     val amt = digits.toLongOrNull() ?: 0L
+                    val avail = fin.availableFor(acc?.id ?: "")
                     var hint = (if (acc != null) accountBalanceLabel(acc) else "موجودی بدون حساب") + ": " + Fa.money(bal)
+                    if (avail < bal) hint += " · قابل خرج: " + Fa.money(avail)
                     var warn = false
-                    if (type == "expense" && editing == null && amt > bal) { hint += " — این مبلغ از موجودی بیشتره"; warn = true }
+                    if (type == "expense" && editing == null && amt > avail) {
+                        hint += if (amt > bal) " — این مبلغ از موجودی بیشتره" else " — این مبلغ از پول کنار گذاشته‌شده برای هدف‌ها هم برمی‌داره"
+                        warn = true
+                    }
                     FText(
                         hint, 12.48f, Modifier.fillMaxWidth().padding(top = 8.dp), color = if (warn) (if (c.isLight) Color(0xFFC2700A) else c.warn) else c.muted,
                         lineHeight = 12.48f * 1.6f
