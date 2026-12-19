@@ -45,7 +45,11 @@ data class GoalDeadline(val label: String, val cls: String, val left: String?)
 data class GoalItem(
     val id: String, val title: String, val saved: Long, val target: Long, val colorHex: String,
     val pct: Double, val completed: Boolean, val remaining: Long,
-    val deadline: GoalDeadline?, val eta: String?
+    val deadline: GoalDeadline?, val eta: String?,
+    /** the goal was paid out as transactions («ثبت تراکنش هدف»): only the «هدف تکمیل شد» badge is shown */
+    val spent: Boolean = false,
+    /** money is still set aside for it → the «برداشت» button is shown */
+    val hasSaved: Boolean = false
 ) {
     val savedText: String get() = Fa.money(saved)
     val ofText: String get() = "از " + Fa.money(target)
@@ -75,9 +79,11 @@ fun Finance.goalItems(): List<GoalItem> {
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
 
     return goals.map { g ->
-        val pct = if (g.target > 0) min(100.0, max(0.0, g.saved.toDouble() / g.target * 100)) else 0.0
+        // a spent goal shows its full target, whatever is left in its reserve
+        val gSaved = if (g.spent) g.target else g.saved
+        val pct = if (g.target > 0) min(100.0, max(0.0, gSaved.toDouble() / g.target * 100)) else 0.0
         val completed = pct >= 100
-        val remaining = g.target - g.saved
+        val remaining = g.target - gSaved
         var deadline: GoalDeadline? = null
         val dl = Jd.toJ(g.deadline)
         if (dl != null) {
@@ -95,9 +101,14 @@ fun Finance.goalItems(): List<GoalItem> {
             val text = if (yrs != 0) Fa.digits(yrs) + " سال" + (if (mos != 0) " و " + Fa.digits(mos) + " ماه" else "") else Fa.digits(months) + " ماه"
             eta = "با این روند $text دیگه بهش می‌رسی"
         }
-        GoalItem(g.id, g.title, g.saved, g.target, g.color, pct, completed, remaining, deadline, eta)
+        GoalItem(g.id, g.title, gSaved, g.target, g.color, pct, completed, remaining, deadline, eta, g.spent, g.saved > 0)
     }
 }
+
+/** account-picker rows of a goal card: «بدون حساب» first, then every account, each with its «قابل خرج» */
+fun Finance.goalAccountOptions(): List<Pair<String, String>> =
+    listOf("" to "👛 بدون حساب — " + Fa.money(max(0.0, availableFor("")))) +
+        data.accounts.map { it.id to (it.icon + " " + it.name + " — " + Fa.money(max(0.0, availableFor(it.id)))) }
 
 // ───────────── loans ─────────────
 
@@ -145,14 +156,17 @@ fun Finance.loanMonthPayments(loan: Loan, monthKey: String = Jalali.monthKey(now
 // ───────────── accounts + transfers ─────────────
 
 data class AccountRow(
-    val account: Account, val balance: Double, val bankId: String?
+    val account: Account, val balance: Double, val bankId: String?,
+    /** money set aside for goals inside this account (0 = no line is shown) */
+    val reserved: Long = 0L
 )
 
 data class TransferRow(val id: String, val fromIcon: String, val fromName: String, val toIcon: String, val toName: String, val amountText: String, val dateText: String, val fromBankId: String?, val toBankId: String?)
 
 fun Finance.accountRows(): List<AccountRow> {
     val ab = accountBalances()
-    return data.accounts.map { AccountRow(it, ab.map[it.id] ?: 0.0, Banks.detect(it.name)?.id) }
+    val res = goalReserves()
+    return data.accounts.map { AccountRow(it, ab.map[it.id] ?: 0.0, Banks.detect(it.name)?.id, res[it.id] ?: 0L) }
 }
 
 fun Finance.recentTransfers(): List<TransferRow> {
