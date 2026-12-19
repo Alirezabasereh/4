@@ -34,6 +34,7 @@ data class LoanForm(val title: String, val installment: Long, val total: String,
 class BudgetService(
     private val store: KeyValueStore,
     private val ledger: Ledger,
+    private val goals: GoalService,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val onChange: (String) -> Unit = {}
@@ -48,13 +49,6 @@ class BudgetService(
 
     private fun persistCategories(list: List<Category>) {
         val a = JSONArray(); for (c in list) a.put(catJson(c)); put(Keys.CATEGORIES, a.toString())
-    }
-
-    private fun persistGoals(list: List<Goal>) {
-        val a = JSONArray()
-        for (g in list) a.put(JSONObject().put("id", g.id).put("title", g.title).put("target", g.target).put("saved", g.saved)
-            .put("deadline", g.deadline).put("createdAt", g.createdAt).put("color", g.color))
-        put(Keys.GOALS, a.toString())
     }
 
     private fun num(d: Double): Any = if (d == Math.floor(d) && !d.isInfinite()) d.toLong() else d
@@ -124,28 +118,22 @@ class BudgetService(
         val title = titleRaw.trim()
         val target = max(0L, Fa.parseMoney(targetText))
         if (title.isEmpty() || target == 0L) return Act.Invalid("عنوان و مبلغ هدف رو وارد کن.")
-        val goals = DataParser.parseGoals(store.get(Keys.GOALS)).toMutableList()
+        val list = DataParser.parseGoals(store.get(Keys.GOALS)).toMutableList()
         val colors = listOf("#6a5cff", "#00d2ff", "#ff3cac", "#18e6a6")
-        goals.add(0, Goal(DataParser.newId(), title, target, 0, deadlineIso, nowMillis(), colors[goals.size % 4]))
-        persistGoals(goals)
+        list.add(0, Goal(DataParser.newId(), title, target, deadlineIso, nowMillis(), colors[list.size % 4]))
+        goals.persist(list)
         return Act.Ok
     }
 
-    fun addToGoal(goalId: String, amountText: String): Act {
-        val value = max(0L, Fa.parseMoney(amountText))
-        if (value == 0L) return Act.Invalid("مبلغ معتبر وارد کن.")
-        val goals = DataParser.parseGoals(store.get(Keys.GOALS)).toMutableList()
-        val idx = goals.indexOfFirst { it.id == goalId }
-        if (idx == -1) return Act.Ok
-        val g = goals[idx]
-        goals[idx] = g.copy(saved = min(g.target, g.saved + value))
-        persistGoals(goals)
-        return Act.Ok
-    }
+    /** «اضافه کن»: reserves [amount] inside account [accId] ("" = no account); needs that account's «قابل خرج». */
+    fun addToGoal(goalId: String, amount: Long, accId: String): Act = goals.addTo(goalId, amount, accId)
 
-    fun deleteGoal(id: String) {
-        persistGoals(DataParser.parseGoals(store.get(Keys.GOALS)).filter { it.id != id })
-    }
+    fun withdrawFromGoal(goalId: String, amount: Long): Act = goals.withdraw(goalId, amount)
+
+    /** «ثبت تراکنش هدف» — registers directly, no question */
+    fun spendGoal(goalId: String): Act = goals.spend(goalId)
+
+    fun deleteGoal(id: String, confirmed: Boolean = false): Act = goals.delete(id, confirmed)
 
     // ───────────── loans (raw JSON so unknown fields survive) ─────────────
 
@@ -228,6 +216,7 @@ class BudgetService(
             type = "expense", createdAt = nowMillis(), accountId = defaultAcc?.id, loanId = loan.optString("id")
         )
         ledger.persistTransactions(listOf(tx) + ledger.liveTransactions())
+        goals.settleShortfall(defaultAcc?.id ?: "", "", "بابت قسط وام")
     }
 
     // ───────────── accounts + transfers ─────────────
@@ -276,6 +265,7 @@ class BudgetService(
         val accounts = DataParser.parseAccounts(store.get(Keys.ACCOUNTS))
         if (accounts.none { it.id == id }) return
         persistAccounts(accounts.filter { it.id != id })
+        goals.settleShortfall("", "", "بابت حذف حساب")
         if ((store.get(Keys.LAST_ACCOUNT) ?: "") == id) store.set(Keys.LAST_ACCOUNT, "")
     }
 
@@ -285,17 +275,17 @@ class BudgetService(
      */
     fun deleteTransfer(id: String) {
         val list = DataParser.parseTransfers(store.get(Keys.ACCOUNT_TRANSFERS))
-        if (list.none { it.id == id }) return
+        val removed = list.firstOrNull { it.id == id } ?: return
         persistTransfers(list.filter { it.id != id })
+        goals.settleShortfall(removed.to, "", "بابت حذف انتقال")
     }
 
     fun saveTransfer(from: String, to: String, amountText: String): Act {
         val amount = Fa.parseMoney(amountText)
         if (from == to) return Act.Invalid("مبدأ و مقصد باید فرق داشته باشن.")
         if (!(amount > 0)) return Act.Invalid("مبلغ انتقال رو وارد کن.")
-        val ab = finance().accountBalances()
-        val available = if (from.isNotEmpty()) (ab.map[from] ?: 0.0) else ab.free
-        if (amount > available) return Act.Invalid("موجودی مبدأ (${Fa.money(max(0.0, available))}) برای این مبلغ کافی نیست.")
+        val available = finance().availableFor(from)
+        if (amount > available) return Act.Invalid("قابل خرج مبدأ (${Fa.money(max(0.0, available))}) برای این مبلغ کافی نیست. پول رزروشده برای هدف‌ها قابل انتقال نیست.")
         persistTransfers(listOf(AccountTransfer(DataParser.newId(), from, to, amount.toDouble(), nowMillis())) + DataParser.parseTransfers(store.get(Keys.ACCOUNT_TRANSFERS)))
         return Act.Ok
     }
