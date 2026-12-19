@@ -146,6 +146,7 @@ object DataParser {
         return out
     }
 
+    /** migrateGoals(): old goals (no contribs) get one «بدون حساب» deposit of their saved amount; `saved` is never read back. */
     fun parseGoals(raw: String?): List<Goal> {
         val arr = safeJson(raw) as? JSONArray ?: return emptyList()
         val out = ArrayList<Goal>()
@@ -155,15 +156,44 @@ object DataParser {
             if (!truthy(opt(o, "title")) || target == 0L) continue
             val deadlineRaw = jsString(opt(o, "deadline"))
             val colorRaw = jsString(opt(o, "color"))
+            val goalId = if (truthy(opt(o, "id"))) jsString(opt(o, "id")) else newId()
+            val createdAt = (jsNumber(opt(o, "createdAt"), !o.has("createdAt")) ?: 0.0).toLong()
+            val contribs = ArrayList<GoalContrib>()
+            val rawContribs = o.opt("contribs") as? JSONArray
+            if (rawContribs != null) {
+                for (j in 0 until rawContribs.length()) {
+                    val c = rawContribs.opt(j) as? JSONObject ?: continue
+                    val amount = Fa.parseMoney(clean(opt(c, "amount")))
+                    if (amount == 0L) continue
+                    contribs.add(
+                        GoalContrib(
+                            id = if (truthy(opt(c, "id"))) jsString(opt(c, "id")) else newId(),
+                            amount = amount,
+                            accountId = jsString(opt(c, "accountId")),
+                            createdAt = (jsNumber(opt(c, "createdAt"), !c.has("createdAt")) ?: 0.0).toLong(),
+                            txId = if (truthy(opt(c, "txId"))) jsString(opt(c, "txId")) else "",
+                            note = if (truthy(opt(c, "note"))) jsString(opt(c, "note")) else ""
+                        )
+                    )
+                }
+            } else {
+                val oldSaved = Fa.parseMoney(clean(opt(o, "saved")))
+                // a stable id (not random) so re-parsing the same old data gives the same list
+                if (oldSaved > 0) contribs.add(GoalContrib("mig_$goalId", oldSaved, "", createdAt))
+            }
+            val spentTxs = ArrayList<String>()
+            (o.opt("spentTxs") as? JSONArray)?.let { a -> for (j in 0 until a.length()) spentTxs.add(jsString(a.opt(j))) }
             out.add(
                 Goal(
-                    id = if (truthy(opt(o, "id"))) jsString(opt(o, "id")) else newId(),
+                    id = goalId,
                     title = jsString(opt(o, "title")).trim(),
                     target = target,
-                    saved = Fa.parseMoney(clean(opt(o, "saved"))),
                     deadline = if (ISO_DAY.matches(deadlineRaw)) deadlineRaw else "",
-                    createdAt = (jsNumber(opt(o, "createdAt"), !o.has("createdAt")) ?: 0.0).toLong(),
-                    color = if (HEX6.matches(colorRaw)) colorRaw else "#6a5cff"
+                    createdAt = createdAt,
+                    color = if (HEX6.matches(colorRaw)) colorRaw else "#6a5cff",
+                    contribs = contribs,
+                    spent = truthy(opt(o, "spent")),
+                    spentTxs = spentTxs
                 )
             )
         }
