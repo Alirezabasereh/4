@@ -121,11 +121,21 @@ fun MainShell(controller: AppController) {
                     onEditCategory = { key -> sheet = "cat:edit:" + key },
                     onSaveBudget = { key, text -> controller.mutate { updateBudgetLimit(key, text) } },
                     onAddGoal = { sheet = "goal" },
-                    onDeleteGoal = { id -> controller.mutate { deleteGoal(id) } },
-                    onContributeGoal = { id, amount ->
-                        val r = controller.mutate { addToGoal(id, amount.toString()) }
-                        if (r is com.finora.app.finance.Act.Invalid) confirm = Confirm(r.message, "باشه", null) {}
+                    onDeleteGoal = { id ->
+                        val r = controller.mutate { deleteGoal(id) }
+                        if (r is com.finora.app.finance.Act.Confirm) {
+                            confirm = Confirm(r.message, "حذف", "انصراف") { controller.mutate { deleteGoal(id, true) } }
+                        }
                     },
+                    onContributeGoal = { id, amount, acc ->
+                        val r = controller.mutate { addToGoal(id, amount, acc) }
+                        if (r is com.finora.app.finance.Act.Invalid) { confirm = Confirm(r.message, "باشه", null) {}; false } else true
+                    },
+                    onWithdrawGoal = { id, amount ->
+                        val r = controller.mutate { withdrawFromGoal(id, amount) }
+                        if (r is com.finora.app.finance.Act.Invalid) { confirm = Confirm(r.message, "باشه", null) {}; false } else true
+                    },
+                    onSpendGoal = { id -> controller.mutate { spendGoal(id) } },
                     onAddLoan = { sheet = "loan:new" },
                     onEditLoan = { id -> sheet = "loan:edit:" + id },
                     onDeleteLoan = { id -> controller.mutate { loanAction("delete", id) } },
@@ -185,6 +195,11 @@ fun MainShell(controller: AppController) {
                 cf.text, confirmText = cf.ok, cancelText = cf.cancel,
                 onConfirm = { confirm = null; cf.action() }, onDismiss = { confirm = null }
             )
+        }
+        // «… از هدف‌ها کم شد، چون موجودی حساب برای رزرو کافی نبود.» (the web shows it with alert())
+        val notice by controller.notice.collectAsState()
+        notice?.let { text ->
+            MessageDialog(text, onConfirm = { controller.clearNotice() }, onDismiss = { controller.clearNotice() })
         }
     }
 }
