@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,17 +38,22 @@ import com.finora.app.finance.AmountInput
 import com.finora.app.finance.Finance
 import com.finora.app.finance.GoalItem
 import com.finora.app.finance.LoanItem
+import com.finora.app.finance.goalAccountOptions
 import com.finora.app.finance.goalItems
+import com.finora.app.finance.goalReservedTotal
 import com.finora.app.finance.loanItems
 import com.finora.app.ui.common.FText
 import com.finora.app.ui.common.FaGlyph
 import com.finora.app.ui.common.FaIcon
 import com.finora.app.ui.common.GlassCard
+import com.finora.app.ui.common.GoalsSummaryBar
 import com.finora.app.ui.common.boxShadow
 import com.finora.app.ui.common.circleGlow
 import com.finora.app.ui.common.cssLinearGradient
 import com.finora.app.ui.common.parseHex
 import com.finora.app.ui.sheets.AmountTransformation
+import com.finora.app.ui.sheets.PickerDialog
+import com.finora.app.ui.sheets.SelectBox
 import com.finora.app.ui.sheets.TextInput
 import com.finora.app.ui.theme.Finora
 import com.finora.app.ui.theme.rgba
@@ -55,25 +61,28 @@ import com.finora.app.ui.theme.rgba
 // ───────────────────────── goals ─────────────────────────
 
 @Composable
-fun GoalsSection(fin: Finance, a: BudgetActions) {
+fun GoalsSection(fin: Finance, a: BudgetActions, defaultAcc: String) {
     val c = Finora.colors
     val goals = remember(fin) { fin.goalItems() }
+    val options = remember(fin) { fin.goalAccountOptions() }
+    val reserved = remember(fin) { fin.goalReservedTotal() }
     SectionCard {
         SectionHead("هدف‌های مالی", "مثل خرید ماشین، سفر، لپ‌تاپ", "هدف جدید", a.onAddGoal)
+        GoalsSummaryBar(reserved, fin.liveBalance() - reserved)
         if (goals.isEmpty()) {
             EmptyBlock("هنوز هدفی نداری", "یک هدف مالی تعریف کن و پیشرفتش رو دنبال کن.")
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { for (g in goals) GoalCard(g, a) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { for (g in goals) GoalCard(g, a, options, defaultAcc) }
         }
     }
 }
 
 @Composable
-private fun GoalCard(g: GoalItem, a: BudgetActions) {
+private fun GoalCard(g: GoalItem, a: BudgetActions, accOptions: List<Pair<String, String>>, defaultAcc: String) {
     val c = Finora.colors
     val shape = RoundedCornerShape(28.dp)
     val good = c.good
-    val barColor = parseHex(g.colorHex)
+    val barColor = Color(0xFF18E6A6)   // the web card always draws the progress bar in this green
     val cardMod = if (g.completed) {
         Modifier
             .fillMaxWidth()
@@ -131,49 +140,89 @@ private fun GoalCard(g: GoalItem, a: BudgetActions) {
                 }
                 if (!g.completed) FText(g.remainingText, 13.44f, color = c.muted, lineHeight = 21f, maxLines = 1, softWrap = false)
             }
-            if (g.completed) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(good.copy(alpha = .12f))
-                        .border(1.dp, good.copy(alpha = .22f), RoundedCornerShape(999.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FaIcon(FaGlyph.CIRCLE_CHECK, 14.08f, color = good)
-                    FText("هدف تکمیل شد", 14.08f, color = good)
-                }
+            if (g.spent) {
+                DoneBadge()
+            } else if (g.completed) {
+                DoneBadge()
+                GoalButton("ثبت تراکنش هدف", Modifier.fillMaxWidth(), secondary = false) { a.onSpendGoal(g.id) }
             } else {
-                var amount by remember { mutableStateOf("") }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(2f)) {
-                        TextInput(
-                            amount, { amount = AmountInput.digitsOnly(it) }, "مبلغ اضافه کن", ltr = true, keyboardType = KeyboardType.Number,
-                            transformation = AmountTransformation(), minHeight = 47.dp, fontSize = 14.4f, horizontalPad = 12.dp
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f).height(47.dp)
-                            .boxShadow(rgba(106, 92, 255, .25f), offsetY = 12.dp, blur = 28.dp, radius = 18.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .drawBehind {
-                                drawRect(
-                                    cssLinearGradient(
-                                        135f, size.width, size.height,
-                                        0f to (if (c.isLight) Color(0xFF5A49F2) else Color(0xFF6A5CFF)),
-                                        1f to (if (c.isLight) Color(0xFFD6247F) else Color(0xFFFF3CAC))
-                                    )
-                                )
-                            }
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                val v = amount.toLongOrNull() ?: 0L
-                                if (v > 0) { a.onContributeGoal(g.id, v); amount = "" }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) { FText("اضافه کن", 14.4f, weight = FontWeight.Bold, color = Color.White, align = TextAlign.Center, maxLines = 1, softWrap = false) }
-                }
+                GoalActions(g, a, accOptions, defaultAcc)
             }
         }
     }
     if (g.completed) Column(cardMod) { body() } else GlassCard(cardMod) { body() }
+}
+
+@Composable
+private fun DoneBadge() {
+    val c = Finora.colors
+    val good = c.good
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(good.copy(alpha = .12f))
+            .border(1.dp, good.copy(alpha = .22f), RoundedCornerShape(999.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically
+    ) {
+        FaIcon(FaGlyph.CIRCLE_CHECK, 14.08f, color = good)
+        FText("هدف تکمیل شد", 14.08f, color = good)
+    }
+}
+
+/** `.add-btn` (primary gradient) / `.add-btn.secondary` (accent2 → accent1) */
+@Composable
+private fun GoalButton(text: String, modifier: Modifier, secondary: Boolean, onClick: () -> Unit) {
+    val c = Finora.colors
+    Box(
+        modifier
+            .height(47.dp)
+            .boxShadow(rgba(106, 92, 255, .25f), offsetY = 12.dp, blur = 28.dp, radius = 18.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .drawBehind {
+                drawRect(
+                    if (secondary) cssLinearGradient(135f, size.width, size.height, 0f to c.accent2, 1f to c.accent1)
+                    else cssLinearGradient(
+                        135f, size.width, size.height,
+                        0f to (if (c.isLight) Color(0xFF5A49F2) else Color(0xFF6A5CFF)),
+                        1f to (if (c.isLight) Color(0xFFD6247F) else Color(0xFFFF3CAC))
+                    )
+                )
+            }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) { FText(text, 14.4f, weight = FontWeight.Bold, color = Color.White, align = TextAlign.Center, maxLines = 1, softWrap = false) }
+}
+
+/** account picker (with «قابل خرج»), amount + «اضافه کن», and «برداشت» while the goal holds money */
+@Composable
+private fun GoalActions(g: GoalItem, a: BudgetActions, accOptions: List<Pair<String, String>>, defaultAcc: String) {
+    var amount by remember { mutableStateOf("") }
+    // the account used last stays selected for this goal (web: goal.lastAcc || defaultTxAccount())
+    var acc by rememberSaveable(g.id) { mutableStateOf(defaultAcc) }
+    var pick by remember { mutableStateOf(false) }
+    val hasAccounts = accOptions.size > 1
+    val accId = if (accOptions.any { it.first == acc }) acc else ""
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (hasAccounts) {
+            SelectBox(accOptions.first { it.first == accId }.second, height = 45.dp, fontSize = 14.08f, horizontalPad = 12.dp) { pick = true }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(2f)) {
+                TextInput(
+                    amount, { amount = AmountInput.digitsOnly(it) }, "مبلغ اضافه کن", ltr = true, keyboardType = KeyboardType.Number,
+                    transformation = AmountTransformation(), minHeight = 47.dp, fontSize = 14.4f, horizontalPad = 12.dp
+                )
+            }
+            GoalButton("اضافه کن", Modifier.weight(1f), secondary = false) {
+                if (a.onContributeGoal(g.id, amount.toLongOrNull() ?: 0L, accId)) { acc = accId; amount = "" }
+            }
+        }
+        if (g.hasSaved) {
+            GoalButton("برداشت", Modifier.fillMaxWidth(), secondary = true) {
+                if (a.onWithdrawGoal(g.id, amount.toLongOrNull() ?: 0L)) amount = ""
+            }
+        }
+    }
+    if (pick) PickerDialog("حساب", accOptions, accId, { acc = it; pick = false }, { pick = false })
 }
 
 @Composable
