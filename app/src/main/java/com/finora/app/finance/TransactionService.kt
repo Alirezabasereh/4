@@ -37,6 +37,7 @@ sealed class TxResult {
 class TransactionService(
     private val store: KeyValueStore,
     private val ledger: Ledger,
+    private val goals: GoalService,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val onChange: (String) -> Unit = {}
@@ -95,6 +96,11 @@ class TransactionService(
         val live = ledger.liveTransactions().toMutableList()
         val note = input.note.trim()
 
+        // goal reserves follow the transaction: what to undo / re-check once it is saved
+        val goalEditId = input.editingId
+        val goalPrevAcc = if (goalEditId != null) (live.firstOrNull { it.id == goalEditId }?.accountId ?: "") else ""
+        var goalTxId = goalEditId ?: ""
+
         if (input.editingId != null) {
             val idx = live.indexOfFirst { it.id == input.editingId }
             if (idx != -1) {
@@ -112,20 +118,33 @@ class TransactionService(
         } else {
             if (dateIso > today) dateIso = today
             if (dateIso < monthStart) return TxResult.Invalid("تاریخ تراکنش باید در ماه جاری باشه.")
-            if (input.type == "expense" && accId != null && input.amount > (fin.accountBalances().map[accId] ?: 0.0) && !confirmedLowBalance) {
-                return TxResult.NeedsConfirm("موجودی این حساب از مبلغ تراکنش کمتره. با این حال ثبت بشه؟")
+            if (input.type == "expense" && !confirmedLowBalance) {
+                val ab = fin.accountBalances()
+                val bal = if (accId != null) (ab.map[accId] ?: 0.0) else ab.free
+                val avail = fin.availableFor(accId ?: "")
+                if (accId != null && input.amount > bal) {
+                    return TxResult.NeedsConfirm("موجودی این حساب از مبلغ تراکنش کمتره. با این حال ثبت بشه؟")
+                } else if (input.amount > avail) {
+                    val usable = Math.max(0.0, avail)
+                    return TxResult.NeedsConfirm(
+                        "قابل خرج این حساب (${Fa.money(usable)}) برای این مبلغ کافی نیست. ${Fa.money(input.amount - usable)} از پول کنار گذاشته‌شده برای هدف‌ها هم برداشته میشه. ثبت بشه؟"
+                    )
+                }
             }
-            live.add(
-                0, Transaction(
-                    id = DataParser.newId(), amount = input.amount, note = note, category = categoryKey, type = input.type,
-                    createdAt = if (dateIso == today) nowMillis() else tsFromIso(dateIso, null), accountId = accId
-                )
+            val created = Transaction(
+                id = DataParser.newId(), amount = input.amount, note = note, category = categoryKey, type = input.type,
+                createdAt = if (dateIso == today) nowMillis() else tsFromIso(dateIso, null), accountId = accId
             )
+            live.add(0, created)
+            goalTxId = created.id
         }
         // web quirk kept on purpose: editingTransactionId is already cleared at this point, so this always runs
         store.set(Keys.LAST_ACCOUNT, accId ?: "")
         live.sortWith { a, b -> b.createdAt.compareTo(a.createdAt) }
         ledger.persistTransactions(live)
+        if (goalEditId != null) goals.undoTx(goalEditId)
+        goals.settleShortfall(accId ?: "", goalTxId, "بابت تراکنش")
+        if (goalEditId != null && goalPrevAcc != (accId ?: "")) goals.settleShortfall(goalPrevAcc, goalTxId, "بابت ویرایش تراکنش")
         return TxResult.Ok
     }
 
@@ -133,6 +152,10 @@ class TransactionService(
         val live = ledger.liveTransactions()
         val removed = live.firstOrNull { it.id == id }
         ledger.persistTransactions(live.filter { it.id != id })
+        if (removed != null) {
+            goals.undoTx(id)
+            if (removed.type == "income") goals.settleShortfall(removed.accountId ?: "", "", "بابت حذف تراکنش")
+        }
         if (removed?.loanId != null) {
             val raw = store.get(Keys.LOANS)
             val arr = DataParser.safeJson(raw) as? JSONArray
@@ -159,21 +182,12 @@ class TransactionService(
 
     // ───────────── category suggestion from the note ─────────────
 
-    /** suggestCategoryFromNote(): the longest matching keyword wins; only categories that exist are suggested. */
-    fun suggestCategory(note: String, categories: List<com.finora.app.data.Category>): com.finora.app.data.Category? {
-        if (note.trim().length < 2) return null
-        val lower = note.trim().lowercase()
-        var best: String? = null
-        var bestScore = 0
-        for ((catKey, words) in CategoryKeywords.map) {
-            for (kw in words) {
-                if (lower.contains(kw.lowercase())) {
-                    if (kw.length > bestScore) { bestScore = kw.length; best = catKey }
-                }
-            }
-        }
-        return best?.let { key -> categories.firstOrNull { it.key == key } }
-    }
+    /**
+     * suggestCategoryFromNote(): the best keyword wins (longest, generic words like «خرید» rank lower); the keyword
+     * group is mapped onto the app's real categories (fun / salary / a user category with a related name).
+     */
+    fun suggestCategory(note: String, categories: List<com.finora.app.data.Category>): com.finora.app.data.Category? =
+        CategoryKeywords.suggest(note, categories)
 }
 
 /** The amount fields of the web app: digits only (any digit script), max 15, grouped with Persian digits. */
