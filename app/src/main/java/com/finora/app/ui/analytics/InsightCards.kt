@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import com.finora.app.finance.AnalyticsLogic
 import com.finora.app.finance.Finance
+import com.finora.app.finance.HealthFactor
 import com.finora.app.finance.formatJalaliDate
 import com.finora.app.finance.heatmap
 import com.finora.app.finance.healthTips
@@ -110,8 +112,9 @@ internal fun HealthCard(fin: Finance) {
     val total = h.total
     val lbl = if (h.hasData && total != null) fin.healthLabel(total) else null
     val lblColor = lbl?.let { parseHex(it.color) } ?: c.muted
-    val prog = remember(h) { Animatable(0f) }
-    LaunchedEffect(h) { prog.snapTo(0f); if (h.hasData && total != null) prog.animateTo(1f, tween(1000, easing = LinearEasing)) }
+    // keyed on the result, not the object: the gauge only re-animates when the score really changes
+    val prog = remember(h.total, h.hasData) { Animatable(0f) }
+    LaunchedEffect(h.total, h.hasData) { prog.snapTo(0f); if (h.hasData && total != null) prog.animateTo(1f, tween(1000, easing = LinearEasing)) }
     val eased = easeOutCubic(prog.value)
     val monthLabel = "${Jalali.monthNames[fin.nowParts.jm - 1]} ${Fa.digits(fin.nowParts.jy)}"
 
@@ -141,15 +144,13 @@ internal fun HealthCard(fin: Finance) {
                 }
             }
 
-            // factor bars: the web grid is `1fr 1fr` (two columns, gap 8, margin-top 16) — the 3rd one sits alone in the 2nd row
+            // factor bars: the web grid is `1fr 1fr` with equal row heights (grid-auto-rows:1fr), gap 8, margin-top 16 — 4 cards, 2 × 2
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Factor("نسبت پس‌انداز", h.savingsScore, 35, Color(0xFF18E6A6), false, Modifier.weight(1f).fillMaxHeight())
-                    Factor("رعایت بودجه", h.budgetScore, 35, Color(0xFF6A5CFF), false, Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Factor("روند هزینه", h.trendScore, 30, Color(0xFF00D2FF), h.trendIsBaseline, Modifier.weight(1f))
-                    Box(Modifier.weight(1f))
+                for (row in h.factors.chunked(2)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (f in row) Factor(f, Modifier.weight(1f).fillMaxHeight())
+                        if (row.size == 1) Box(Modifier.weight(1f))
+                    }
                 }
             }
 
@@ -169,25 +170,25 @@ internal fun HealthCard(fin: Finance) {
 }
 
 @Composable
-private fun Factor(name: String, score: Int?, max: Int, color: Color, baseline: Boolean, modifier: Modifier) {
+private fun Factor(f: HealthFactor, modifier: Modifier) {
     val c = Finora.colors
+    val color = parseHex(f.colorHex)
+    val score = f.score
     val noData = score == null
-    val pct = if (noData) 0f else score!!.toFloat() / max
+    val pct = if (score == null) 0f else score.toFloat() / f.max
     var go by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { go = true }
     val w by animateFloatAsState(if (go) pct else 0f, tween(1000, easing = CubicBezierEasing(.16f, 1f, .3f, 1f)), label = "factor")
     Column(modifier.panel(14, .05f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            FText(name, 12.48f, Modifier.weight(1f, fill = false), color = c.muted)
-            when {
-                noData -> FText("--/${Fa.digits(max)}", 12.48f, color = c.muted)
-                baseline -> FText("اولین ماه", 12f, color = c.muted)
-                else -> FText("${Fa.digits(score)}/${Fa.digits(max)}", 14.08f, weight = FontWeight.ExtraBold, color = color)
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FText(f.name, 12.48f, Modifier.weight(1f, fill = false), color = c.muted)
+            Spacer(Modifier.weight(1f))
+            if (score == null) FText(f.naLabel.ifEmpty { "--" }, 12f, color = c.muted, maxLines = 1, softWrap = false)
+            else FText("${Fa.digits(score)}/${Fa.digits(f.max)}", 14.08f, weight = FontWeight.ExtraBold, color = color, maxLines = 1, softWrap = false)
         }
         Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(if (c.isLight) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .08f))) {
             if (w > 0f) Box(
-                Modifier.fillMaxHeight().fillMaxWidth(w.coerceIn(0f, 1f)).alpha(if (baseline) .45f else 1f).background(if (noData) rgba(255, 255, 255, .15f) else color, CircleShape)
+                Modifier.fillMaxHeight().fillMaxWidth(w.coerceIn(0f, 1f)).background(if (noData) rgba(255, 255, 255, .15f) else color, CircleShape)
             )
         }
     }
