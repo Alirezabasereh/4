@@ -230,21 +230,24 @@ fun TextInput(
 
 /** A `select` look-alike: shows the chosen label with a chevron; the list opens in [PickerDialog]. */
 @Composable
-fun SelectBox(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun SelectBox(
+    label: String, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 59.dp, fontSize: Float = 16f,
+    horizontalPad: androidx.compose.ui.unit.Dp = 16.dp, onClick: () -> Unit
+) {
     val c = Finora.colors
     val shape = RoundedCornerShape(18.dp)
     Row(
         modifier
             .fillMaxWidth()
-            .height(59.dp)
+            .height(height)
             .background(inputBg(false), shape)
             .border(1.dp, inputBorder(false), shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPad),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FText(label, 16f, Modifier.weight(1f), color = c.text, maxLines = 1)
+        FText(label, fontSize, Modifier.weight(1f), color = c.text, maxLines = 1)
         FaIcon(FaGlyph.CHEVRON_DOWN, 11.2f, color = c.muted)
     }
 }
