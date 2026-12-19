@@ -59,10 +59,26 @@ data class TodayBalance(
 
 data class TodayView(val value: String, val unit: String, val note: String, val icon: String)
 
-data class HealthScore(
-    val total: Int?, val hasData: Boolean,
-    val savingsScore: Int?, val budgetScore: Int?, val trendScore: Int?, val trendIsBaseline: Boolean,
-    val savingsRate: Double?
+/** Health score v2 tunables (web: HS_CFG). */
+object HsCfg {
+    const val SAVINGS_FULL = 0.20   // projected savings rate that earns full marks
+    const val FLEX_FULL = 0.75      // everyday spending ÷ (income − installments): full marks up to here
+    const val FLEX_ZERO = 1.05      // …and zero from here up
+    const val BURDEN_FULL = 0.25    // installments ÷ income: full marks up to here
+    const val BURDEN_ZERO = 0.50    // …and zero from here up
+}
+
+/** One factor card of the gauge; [score] null = no data (the card then shows [naLabel] or «--»). */
+class HealthFactor(
+    val key: String, val name: String, val max: Int, val colorHex: String,
+    var score: Int? = null, val naLabel: String = ""
+)
+
+class HealthScore(
+    val total: Int?, val hasData: Boolean, val hasTx: Boolean, val factors: List<HealthFactor>,
+    val incomeRef: Double, val confident: Boolean,
+    val savingsRate: Double?, val flexShare: Double?, val disposable: Double?,
+    val burden: Double?, val trendDelta: Double?
 )
 
 data class HealthLabel(val text: String, val color: String)
@@ -541,40 +557,79 @@ class Finance(
         return ZeroSpend(zero, if (first != 0) last - first + 1 else 0)
     }
 
+    /**
+     * Health score v2 — judged on the projected month-end, not on «spent so far», so it doesn't decay just because the
+     * month goes by. Installments are fixed obligations: measured in their own factor (debt burden) and kept out of the
+     * everyday-spending factors.
+     */
     fun calcHealthScore(snap: Snapshot = snapshot): HealthScore {
-        val income = snap.currentIncomeTotal
-        val expense = snap.currentExpenseTotal
-        val hasTransactions = income > 0 || expense > 0
+        val sf = snap.smartForecast
+        fun clamp01(x: Double) = max(0.0, min(1.0, x))
+        val hasTx = snap.currentIncomeTotal > 0 || snap.currentExpenseTotal > 0
 
-        var savingsScore: Int? = null
-        if (income > 0) {
-            val savingsRate = max(0.0, (income - expense) / income)
-            savingsScore = Fa.roundHalfUp(min(savingsRate * 2, 1.0) * 35).toInt()
+        // expected monthly income: this month's, or the average of the previous 3 months if it hasn't arrived yet
+        val prevIncomes = ArrayList<Double>()
+        for (off in -1 downTo -3) {
+            val r = getMonthRange(off, nowMillis)
+            val v = sum(allCombined.filter { it.type == "income" && it.createdAt >= r.start && it.createdAt < r.end })
+            if (v > 0) prevIncomes.add(v)
         }
-        val base = max(0.0, activeInitialBalance() + income)
-        var budgetScore: Int? = null
-        if (base > 0 && hasTransactions) {
-            val used = expense / base
-            budgetScore = if (used >= 1) 0 else if (used >= .9) 8 else if (used >= .8) 18 else if (used >= .6) 28 else 35
+        val prevAvgIncome = if (prevIncomes.isEmpty()) 0.0 else prevIncomes.sum() / prevIncomes.size
+        val incomeRef = max(snap.currentIncomeTotal, prevAvgIncome)
+
+        val fixedPlan = sf.fixedPlan
+        val flexSoFar = max(0.0, snap.currentExpenseTotal - sf.fixedPaid)
+        val flexProj = flexSoFar + sf.varRate * snap.remainingDays
+        val confident = sf.method == "history" || snap.daysPassed >= 5
+
+        val savings = HealthFactor("savings", "پس‌انداز", 35, "#18e6a6")
+        val flex = HealthFactor("flex", "کنترل هزینه‌ها", 30, "#6a5cff")
+        val burdenF = HealthFactor("burden", "بار اقساط", 20, "#ffb84d", naLabel = "بدون قسط")
+        val trend = HealthFactor("trend", "روند هزینه", 15, "#00d2ff", naLabel = "نیاز به سابقه")
+
+        var savingsRate: Double? = null
+        var flexShare: Double? = null
+        var disposable: Double? = null
+        var burden: Double? = null
+        var trendDelta: Double? = null
+
+        if (hasTx && incomeRef > 0) {
+            if (confident) {
+                val rate = (incomeRef - (fixedPlan + flexProj)) / incomeRef
+                savingsRate = rate
+                savings.score = Fa.roundHalfUp(savings.max * clamp01(rate / HsCfg.SAVINGS_FULL)).toInt()
+
+                val disp = incomeRef - fixedPlan
+                disposable = disp
+                if (disp <= 0) {
+                    flex.score = 0
+                    flexShare = Double.POSITIVE_INFINITY
+                } else {
+                    val share = flexProj / disp
+                    flexShare = share
+                    flex.score = Fa.roundHalfUp(flex.max * clamp01((HsCfg.FLEX_ZERO - share) / (HsCfg.FLEX_ZERO - HsCfg.FLEX_FULL))).toInt()
+                }
+            }
+            if (fixedPlan > 0) {
+                val b = fixedPlan / incomeRef
+                burden = b
+                burdenF.score = Fa.roundHalfUp(burdenF.max * clamp01((HsCfg.BURDEN_ZERO - b) / (HsCfg.BURDEN_ZERO - HsCfg.BURDEN_FULL))).toInt()
+            }
+            if (sf.method == "history" && snap.daysPassed >= 5 && sf.varRate > 0) {
+                val limit = (if (snap.currentIncomeTotal != 0.0) snap.currentIncomeTotal else snap.currentExpenseTotal) * SF_BIG_PURCHASE_SHARE
+                val regular = snap.currentExpenses.filter { !isFixedObligation(it) && it.amount.toDouble() < limit }.sumOf { it.amount.toDouble() }
+                val d = ((regular / snap.daysPassed) - sf.varRate) / sf.varRate * 100
+                trendDelta = d
+                trend.score = if (d <= -10) 15 else if (d <= 5) 11 else if (d <= 20) 6 else 2
+            }
         }
-        var trendScore: Int? = null
-        var baseline = false
-        if (snap.prevExpenseTotal > 0) {
-            val d = snap.diffPct
-            trendScore = if (d <= -20) 30 else if (d <= -5) 24 else if (d <= 5) 18 else if (d <= 20) 10 else 4
-        } else if (expense > 0) {
-            trendScore = 15
-            baseline = true
-        }
-        val hasData = savingsScore != null || budgetScore != null || trendScore != null
-        var total: Int? = null
-        if (hasData) {
-            val earned = (savingsScore ?: 0) + (budgetScore ?: 0) + (trendScore ?: 0)
-            val maxAvail = (if (savingsScore != null) 35 else 0) + (if (budgetScore != null) 35 else 0) + (if (trendScore != null) 30 else 0)
-            total = if (maxAvail > 0) Fa.roundHalfUp(earned.toDouble() / maxAvail * 100).toInt() else null
-        }
-        return HealthScore(total, hasData, savingsScore, budgetScore, trendScore, baseline,
-            if (income > 0) (income - expense) / income else null)
+
+        // total: proportional across the factors that have data
+        val factors = listOf(savings, flex, burdenF, trend)
+        val live = factors.filter { it.score != null }
+        val hasData = live.isNotEmpty()
+        val total = if (hasData) Fa.roundHalfUp(live.sumOf { it.score!! }.toDouble() / live.sumOf { it.max } * 100).toInt() else null
+        return HealthScore(total, hasData, hasTx, factors, incomeRef, confident, savingsRate, flexShare, disposable, burden, trendDelta)
     }
 
     fun healthLabel(score: Int): HealthLabel = when {
