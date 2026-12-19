@@ -21,15 +21,34 @@ data class Category(
     val builtin: Boolean
 )
 
+/**
+ * One deposit (+) or withdrawal / automatic cut / spending (−) of a goal. Money set aside for a goal stays inside its
+ * account: the total balance never changes, the account's «قابل خرج» is its balance minus the reserve.
+ * [accountId] "" = no account; [txId] only for automatic cuts and goal spending (links the entry to a transaction).
+ */
+data class GoalContrib(
+    val id: String,
+    val amount: Long,
+    val accountId: String,
+    val createdAt: Long,
+    val txId: String = "",
+    val note: String = ""
+)
+
 data class Goal(
     val id: String,
     val title: String,
     val target: Long,
-    val saved: Long,
     val deadline: String,      // Gregorian ISO day "yyyy-MM-dd" or ""
     val createdAt: Long,
-    val color: String
-)
+    val color: String,
+    val contribs: List<GoalContrib> = emptyList(),
+    val spent: Boolean = false,
+    val spentTxs: List<String> = emptyList()
+) {
+    /** never stored as a source of truth: always the sum of [contribs] (at least 0) */
+    val saved: Long get() = maxOf(0L, contribs.sumOf { it.amount })
+}
 
 data class Account(
     val id: String,
