@@ -267,31 +267,49 @@ fun Finance.peakMonths(): List<PeakRow> {
 
 class HealthTip(val type: String, val icon: String, val text: String)
 
-/** The tip list under the health gauge (port of the `tips` block in renderHealthScore). */
+/** The tip list under the health gauge (port of the `tips` block in renderHealthScore, health score v2). */
 fun Finance.healthTips(h: HealthScore): List<HealthTip> {
-    val snap = snapshot
     val fa = com.finora.app.util.Fa
+    fun pct(x: Double) = fa.digits(fa.roundHalfUp(x * 100))
     val tips = ArrayList<HealthTip>()
-    val budgetBase = maxOf(0.0, activeInitialBalance() + snap.currentIncomeTotal)
-    if (snap.currentIncomeTotal == 0.0 && snap.currentExpenseTotal == 0.0) {
+    if (!h.hasTx) {
         tips.add(HealthTip("warn", "circle-info", "هنوز تراکنشی ثبت نشده. برای محاسبه دقیق‌تر، درآمد و هزینه‌هات رو ثبت کن."))
         return tips
     }
-    val sav = h.savingsScore
-    if (sav != null) {
-        if (sav >= 28) tips.add(HealthTip("good", "circle-check", "نسبت پس‌انداز خوبیه. ادامه بده!"))
-        else if (snap.currentIncomeTotal > 0) tips.add(HealthTip("bad", "circle-exclamation", "هزینه‌هات ${fa.digits(fa.roundHalfUp(snap.currentExpenseTotal / snap.currentIncomeTotal * 100))}٪ درآمدته. سعی کن زیر ۷۰٪ نگه داری."))
+    if (!h.hasData) {
+        tips.add(
+            HealthTip(
+                "warn", "circle-info",
+                if (h.incomeRef > 0) "برای پیش‌بینی آخر ماه چند روز ثبت هزینه لازمه. بعد از ۵ روز امتیاز کامل میشه."
+                else "برای محاسبه سلامت مالی، درآمدت رو هم ثبت کن."
+            )
+        )
+        return tips
     }
-    val bud = h.budgetScore
-    if (bud != null) {
-        if (bud >= 28) tips.add(HealthTip("good", "circle-check", "بودجه‌ات رو خوب کنترل کردی."))
-        else if (budgetBase > 0) tips.add(HealthTip("warn", "triangle-exclamation", "بیش از ${fa.digits(fa.roundHalfUp(snap.currentExpenseTotal / budgetBase * 100))}٪ بودجه مصرف شده. مراقب هزینه‌های غیرضروری باش."))
+    val (fSav, fFlex, fBurden, fTrend) = h.factors
+    val sav = fSav.score
+    val r = h.savingsRate
+    if (sav != null && r != null) {
+        if (r < 0) tips.add(HealthTip("bad", "circle-exclamation", "با روند فعلی، آخر ماه حدود ${fa.money(fa.roundHalfUp(-r * h.incomeRef))} بیشتر از درآمدت خرج میشه."))
+        else if (sav >= 28) tips.add(HealthTip("good", "circle-check", "طبق پیش‌بینی آخر ماه حدود ${pct(r)}٪ از درآمدت پس‌انداز میشه. ادامه بده!"))
+        else tips.add(HealthTip("warn", "triangle-exclamation", "پس‌انداز پیش‌بینی‌شده‌ی این ماه ${pct(r)}٪ درآمدته. هدف خوب حدود ${pct(HsCfg.SAVINGS_FULL)}٪ هست."))
     }
-    val tr = h.trendScore
-    if (tr != null) {
-        if (h.trendIsBaseline) tips.add(HealthTip("warn", "clock", "اولین ماه ثبت هزینه‌ست. از ماه بعد روند مقایسه‌ای محاسبه می‌شه."))
-        else if (tr >= 24) tips.add(HealthTip("good", "arrow-trend-down", "هزینه‌هات نسبت به ماه قبل کمتر شده. عالی!"))
-        else if (tr <= 8) tips.add(HealthTip("bad", "arrow-trend-up", "هزینه‌هات ${fa.digits(fa.roundHalfUp(snap.diffPct))}٪ بیشتر از ماه قبله. بررسی کن کجا زیاده‌روی شده."))
+    val fx = fFlex.score
+    if (fx != null) {
+        val disp = h.disposable ?: 0.0
+        if (disp <= 0) tips.add(HealthTip("bad", "circle-exclamation", "اقساط ماهانه‌ت از درآمدت کمتر نیست؛ پولی برای هزینه‌های جاری نمی‌مونه."))
+        else if (fx >= 24) tips.add(HealthTip("good", "circle-check", "هزینه‌های روزمره‌ت رو خوب کنترل کردی."))
+        else tips.add(HealthTip("warn", "triangle-exclamation", "هزینه‌های جاری (بدون اقساط) حدود ${pct(h.flexShare ?: 0.0)}٪ پولِ بعد از اقساط رو مصرف می‌کنه."))
+    }
+    val bu = h.burden
+    if (fBurden.score != null && bu != null) {
+        if (bu > HsCfg.BURDEN_FULL + 0.1) tips.add(HealthTip(if (bu >= HsCfg.BURDEN_ZERO) "bad" else "warn", "hand-holding-dollar", "اقساط ${pct(bu)}٪ درآمدته. حد مطمئن حدود ${pct(HsCfg.BURDEN_FULL)}٪ هست."))
+        else tips.add(HealthTip("good", "circle-check", "بار اقساطت نسبت به درآمد سبکه."))
+    }
+    val td = h.trendDelta
+    if (fTrend.score != null && td != null) {
+        if (td > 20) tips.add(HealthTip("bad", "arrow-trend-up", "خرج روزانه‌ت ${fa.digits(fa.roundHalfUp(td))}٪ بیشتر از معمول ماه‌های قبله."))
+        else if (td <= -10) tips.add(HealthTip("good", "arrow-trend-down", "خرج روزانه‌ت از معمول ماه‌های قبل کمتره. عالی!"))
     }
     return tips
 }
