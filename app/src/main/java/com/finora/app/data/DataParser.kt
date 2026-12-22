@@ -265,12 +265,44 @@ object DataParser {
         return Profile(name = nameRaw.ifEmpty { "کاربر" }, avatar = avatar, avatarIndex = idx, avatarMode = mode)
     }
 
+    private fun looseNumber(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble()
+        is String -> v.trim().toDoubleOrNull()
+        else -> null
+    }
+
+    /**
+     * sanitizeSpecialInstallments(): keeps only valid (n, amount) pairs — n an integer ≥ 1 (and ≤ [total] when the total is
+     * known), amount a positive integer, each n once (the first wins) — sorted by n. Items are (n, amount) as read.
+     */
+    fun sanitizeSpecialInstallments(items: List<Pair<Any?, Any?>>, total: Double): List<SpecialInstallment> {
+        fun isInt(d: Double) = d.isFinite() && d == Math.floor(d)
+        val seen = HashSet<Int>()
+        val out = ArrayList<SpecialInstallment>()
+        for ((rawN, rawAmount) in items) {
+            val n = looseNumber(rawN) ?: continue
+            val amount = looseNumber(rawAmount) ?: continue
+            if (!isInt(n) || n < 1 || (total != 0.0 && n > total)) continue
+            if (!isInt(amount) || amount <= 0 || n.toInt() in seen) continue
+            seen.add(n.toInt()); out.add(SpecialInstallment(n.toInt(), amount.toLong()))
+        }
+        return out.sortedBy { it.n }
+    }
+
     fun parseLoans(raw: String?): List<Loan> {
         val arr = safeJson(raw) as? JSONArray ?: return emptyList()
         val out = ArrayList<Loan>()
         for (i in 0 until arr.length()) {
             val o = arr.opt(i) as? JSONObject ?: continue
             fun num(k: String): Double = (jsNumber(opt(o, k), !o.has(k)) ?: 0.0)
+            val rawSpecials = o.opt("specialInstallments") as? JSONArray
+            val specials = if (rawSpecials == null) emptyList() else sanitizeSpecialInstallments(
+                (0 until rawSpecials.length()).map { j ->
+                    val x = rawSpecials.opt(j) as? JSONObject
+                    x?.opt("n") to x?.opt("amount")
+                },
+                num("totalInstallments")
+            )
             out.add(
                 Loan(
                     id = jsString(opt(o, "id")),
@@ -279,7 +311,8 @@ object DataParser {
                     totalInstallments = num("totalInstallments"),
                     paidInstallments = num("paidInstallments"),
                     dueDay = num("dueDay").toInt(),
-                    createdAt = num("createdAt").toLong()
+                    createdAt = num("createdAt").toLong(),
+                    specialInstallments = specials
                 )
             )
         }
