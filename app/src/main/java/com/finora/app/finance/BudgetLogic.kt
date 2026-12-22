@@ -115,8 +115,11 @@ fun Finance.goalAccountOptions(): List<Pair<String, String>> =
 data class LoanItem(
     val id: String, val title: String, val index: Int,
     val installment: Double, val totalCount: Double, val paidCount: Double, val dueDay: Int,
-    val total: Double, val paid: Double, val remaining: Double, val pct: Int, val isDone: Boolean, val monthPays: Int
+    val total: Double, val paid: Double, val remaining: Double, val pct: Int, val isDone: Boolean, val monthPays: Int,
+    /** the loan has special installments: the first stat shows the next installment instead of «هر قسط» */
+    val showNext: Boolean = false
 ) {
+    val installmentLabel: String get() = if (showNext) "قسط بعدی" else "هر قسط"
     val statusBadge: String get() = if (isDone) "تسویه شد" else "قسط ${Fa.digits(jsNum(paidCount))} از ${Fa.digits(jsNum(totalCount))}"
     val dueBadge: String? get() = if (!isDone && dueDay in 1..31) "روز ${Fa.digits(dueDay)} هر ماه" else null
     val installmentText: String get() = Fa.compact(installment)
@@ -133,13 +136,17 @@ data class LoanItem(
 fun Finance.loanItems(): List<LoanItem> {
     val key = Jalali.monthKey(nowParts.jy, nowParts.jm)
     return data.loans.mapIndexed { idx, loan ->
-        val total = loan.installmentAmount * loan.totalInstallments
-        val paid = loan.installmentAmount * loan.paidInstallments
+        val total = loan.totalAmount()
+        val paid = loan.paidAmount()
         val remaining = total - paid
         val pct = if (loan.totalInstallments > 0) min(100L, Fa.roundHalfUp(loan.paidInstallments / loan.totalInstallments * 100)).toInt() else 0
         val isDone = pct >= 100
         val monthPays = if (isDone) 0 else loanMonthPayments(loan, key)
-        LoanItem(loan.id, loan.title, idx, loan.installmentAmount, loan.totalInstallments, loan.paidInstallments, loan.dueDay, total, paid, remaining, pct, isDone, monthPays)
+        val showNext = !isDone && loan.hasSpecial()
+        LoanItem(
+            loan.id, loan.title, idx, if (showNext) loan.nextInstallmentAmount() else loan.installmentAmount,
+            loan.totalInstallments, loan.paidInstallments, loan.dueDay, total, paid, remaining, pct, isDone, monthPays, showNext
+        )
     }
 }
 
