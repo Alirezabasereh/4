@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.finora.app.core.AppController
 import com.finora.app.data.Account
 import com.finora.app.data.Category
+import com.finora.app.data.SpecialInstallment
 import com.finora.app.finance.AccountForm
 import com.finora.app.finance.Act
 import com.finora.app.finance.AmountInput
@@ -361,8 +362,15 @@ fun LoanSheet(controller: AppController, editingId: String?, onClose: () -> Unit
     var total by rememberSaveable { mutableStateOf(loan?.totalInstallments?.let { n(it) } ?: "") }
     var paid by rememberSaveable { mutableStateOf(loan?.paidInstallments?.let { n(it) } ?: "") }
     var due by rememberSaveable { mutableStateOf(loan?.dueDay?.takeIf { it > 0 }?.toString() ?: "") }
+    // installments whose amount differs from the regular one, kept as "n:amount;n:amount" so it survives rotation
+    var specialsRaw by rememberSaveable { mutableStateOf(loan?.specialInstallments?.joinToString(";") { "${it.n}:${it.amount}" } ?: "") }
+    var spN by rememberSaveable { mutableStateOf("") }
+    var spAmount by rememberSaveable { mutableStateOf("") }
     var alert by remember { mutableStateOf<String?>(null) }
     val isEdit = loan != null
+    val specials = specialsRaw.split(";").filter { it.contains(":") }
+        .mapNotNull { e -> val p = e.split(":"); val a = p[0].toIntOrNull(); val b = p[1].toLongOrNull(); if (a != null && b != null) SpecialInstallment(a, b) else null }
+        .sortedBy { it.n }
 
     SheetOverlay(if (isEdit) "ویرایش وام" else "وام جدید", if (isEdit) "مبلغ، تعداد و موعد اقساط رو اصلاح کن" else "پیگیری بازپرداخت وام یا قسط", onClose) {
         Labeled("نام وام") { TextInput(title, { title = it }, "مثلا بانک ملت", horizontalPad = 16.dp) }
@@ -371,13 +379,98 @@ fun LoanSheet(controller: AppController, editingId: String?, onClose: () -> Unit
             Column(Modifier.weight(1f)) { Labeled("تعداد اقساط کل") { DigitsField(total, { total = it }, "۰") } }
             Column(Modifier.weight(1f)) { Labeled("قسط‌های پرداخت‌شده (اختیاری)") { DigitsField(paid, { paid = it }, "۰") } }
         }
+        SpecialInstallmentsEditor(
+            specials, spN, { spN = it }, spAmount, { spAmount = it },
+            onDelete = { n -> specialsRaw = specials.filter { it.n != n }.joinToString(";") { "${it.n}:${it.amount}" } },
+            onAdd = {
+                val totalN = Fa.normalizeDigits(total).toIntOrNull() ?: 0
+                val n = Fa.normalizeDigits(spN).toIntOrNull()
+                val amount = Fa.parseMoney(spAmount)
+                if (totalN < 1) alert = "اول تعداد کل اقساط رو وارد کن."
+                else if (n == null || n < 1 || n > totalN) alert = "شماره‌ی قسط باید بین ۱ و ${Fa.digits(totalN)} باشه."
+                else if (amount <= 0L) alert = "مبلغ قسط باید یه عدد صحیح و بزرگ‌تر از صفر باشه."
+                else if (specials.any { it.n == n }) alert = "برای این شماره قسط قبلاً مبلغ ثبت شده. اول حذفش کن."
+                else {
+                    specialsRaw = (specials + SpecialInstallment(n, amount)).joinToString(";") { "${it.n}:${it.amount}" }
+                    spN = ""; spAmount = ""
+                }
+            }
+        )
         Labeled("موعد پرداخت (روز ماه)") { DigitsField(due, { due = it }, "مثلا ۲۴") }
         GradientButton(if (isEdit) "ذخیره تغییرات" else "افزودن وام") {
-            val f = LoanForm(title, Fa.parseMoney(inst), total, paid, due)
+            val f = LoanForm(title, Fa.parseMoney(inst), total, paid, due, specials)
             val r = if (isEdit) controller.mutate { saveLoanEdit(editingId!!, f) } else controller.mutate { addLoan(f) }
             if (r is Act.Invalid) alert = r.message else onClose()
         }
         alert?.let { MessageDialog(it, onConfirm = { alert = null }, onDismiss = { alert = null }) }
+    }
+}
+
+/** `.special-inst` — the optional list of installments with a different amount (e.g. bank fees) + the add row */
+@Composable
+private fun SpecialInstallmentsEditor(
+    specials: List<SpecialInstallment>,
+    n: String, onN: (String) -> Unit, amount: String, onAmount: (String) -> Unit,
+    onDelete: (Int) -> Unit, onAdd: () -> Unit
+) {
+    val c = Finora.colors
+    Labeled("قسط‌های متفاوت (مثلاً کارمزد) — اختیاری") {
+        Column(Modifier.fillMaxWidth()) {
+            if (specials.isNotEmpty()) {
+                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (x in specials) {
+                        val shape = RoundedCornerShape(10.dp)
+                        Row(
+                            Modifier.fillMaxWidth().clip(shape)
+                                .background(if (c.isLight) rgba(15, 23, 42, .05f) else rgba(255, 255, 255, .06f))
+                                .border(1.dp, if (c.isLight) rgba(15, 23, 42, .08f) else rgba(255, 255, 255, .08f), shape)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.foundation.text.BasicText(
+                                androidx.compose.ui.text.buildAnnotatedString {
+                                    append("قسط ${Fa.digits(x.n)} — ")
+                                    androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)) { append(Fa.money(x.amount)) }
+                                },
+                                Modifier.weight(1f),
+                                style = androidx.compose.ui.text.TextStyle(
+                                    color = c.text, fontSize = androidx.compose.ui.unit.TextUnit(13.44f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    fontFamily = com.finora.app.ui.theme.Vazir
+                                )
+                            )
+                            Box(
+                                Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(rgba(255, 92, 122, .14f))
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDelete(x.n) },
+                                contentAlignment = Alignment.Center
+                            ) { FaIcon(FaGlyph.XMARK, 12.8f, color = Color(0xFFFF5C7A)) }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    TextInput(
+                        Fa.digits(n), { onN(Fa.normalizeDigits(it).filter { ch -> ch in '0'..'9' }.take(3)) }, "شماره قسط", ltr = true,
+                        keyboardType = KeyboardType.Number, minHeight = 51.dp, fontSize = 14.4f, horizontalPad = 12.dp
+                    )
+                }
+                Box(Modifier.weight(1.4f)) {
+                    TextInput(
+                        amount, { onAmount(AmountInput.digitsOnly(it)) }, "مبلغ (تومان)", ltr = true, keyboardType = KeyboardType.Number,
+                        transformation = AmountTransformation(), minHeight = 51.dp, fontSize = 14.4f, horizontalPad = 12.dp
+                    )
+                }
+                val btnShape = RoundedCornerShape(12.dp)
+                Box(
+                    Modifier.height(51.dp).clip(btnShape)
+                        .background(if (c.isLight) rgba(15, 23, 42, .06f) else rgba(255, 255, 255, .10f))
+                        .border(1.dp, if (c.isLight) rgba(15, 23, 42, .12f) else rgba(255, 255, 255, .14f), btnShape)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onAdd)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) { FText("افزودن", 13.6f, weight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+            }
+        }
     }
 }
 
