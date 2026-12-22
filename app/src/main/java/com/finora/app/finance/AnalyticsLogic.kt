@@ -67,15 +67,15 @@ fun Finance.loanSummary(): LoanSummaryData {
     var monthlyTotal = 0.0
     var paidThisMonth = 0.0
     for (l in loans) {
-        val installment = l.installmentAmount
+        val installment = l.monthDueAmount(paidByLoan[l.id] ?: 0.0)
         val isActive = l.paidInstallments < l.totalInstallments
         val paidForLoan = minOf(paidByLoan[l.id] ?: 0.0, installment)
         if (isActive || paidForLoan > 0) { monthlyTotal += installment; paidThisMonth += paidForLoan }
     }
     val remainingThisMonth = maxOf(0.0, monthlyTotal - paidThisMonth)
     val monthPct = if (monthlyTotal > 0) minOf(100L, com.finora.app.util.Fa.roundHalfUp(paidThisMonth / monthlyTotal * 100)).toInt() else 0
-    val totalPaid = loans.sumOf { it.installmentAmount * it.paidInstallments }
-    val totalDebt = loans.sumOf { it.installmentAmount * it.totalInstallments }
+    val totalPaid = loans.sumOf { it.paidAmount() }
+    val totalDebt = loans.sumOf { it.totalAmount() }
     val totalRemaining = maxOf(0.0, totalDebt - totalPaid)
     val progressPct = if (totalDebt > 0) minOf(100L, com.finora.app.util.Fa.roundHalfUp(totalPaid / totalDebt * 100)).toInt() else 0
     return LoanSummaryData(loans.size, activeLoans.size, doneLoans.size, monthlyTotal, paidThisMonth, remainingThisMonth, monthPct, totalPaid, totalRemaining, progressPct)
