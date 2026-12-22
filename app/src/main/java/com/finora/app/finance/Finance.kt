@@ -269,7 +269,7 @@ class Finance(
         }
         var remaining = 0.0
         for (l in loans) {
-            val inst = l.installmentAmount
+            val inst = l.monthDueAmount(paidBy[l.id] ?: 0.0)
             val active = l.paidInstallments < l.totalInstallments
             val paid = min(paidBy[l.id] ?: 0.0, inst)
             if (active) remaining += max(0.0, inst - paid)
