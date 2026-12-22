@@ -5,6 +5,7 @@ import com.finora.app.data.AccountTransfer
 import com.finora.app.data.Category
 import com.finora.app.data.DataParser
 import com.finora.app.data.Goal
+import com.finora.app.data.SpecialInstallment
 import com.finora.app.data.Keys
 import com.finora.app.data.KeyValueStore
 import com.finora.app.data.Ledger
@@ -28,7 +29,11 @@ data class AccountForm(
     val loanDefault: Boolean, val opening: Long, val mode: String   // mode: "allocate" | "new"
 )
 
-data class LoanForm(val title: String, val installment: Long, val total: String, val paid: String, val due: String)
+data class LoanForm(
+    val title: String, val installment: Long, val total: String, val paid: String, val due: String,
+    /** installments whose amount differs from the regular one (optional) */
+    val specials: List<SpecialInstallment> = emptyList()
+)
 
 /** Category / budget / goal / loan / account / transfer actions of the budget page, ported 1:1 from the web code. */
 class BudgetService(
@@ -151,10 +156,14 @@ class BudgetService(
         if (total < 1) return Act.Invalid("تعداد اقساط رو وارد کن.")
         if (paid > total) return Act.Invalid("تعداد پرداخت‌شده نمی‌تونه از کل بیشتر باشه.")
         if (due !in 1..31) return Act.Invalid("روز موعد پرداخت قسط در هر ماه رو (بین ۱ تا ۳۱) وارد کن.")
+        val specials = DataParser.sanitizeSpecialInstallments(f.specials.map { it.n to it.amount }, total.toDouble())
+        if (specials.size != f.specials.size) return Act.Invalid("شماره‌ی قسط‌های متفاوت باید بین ۱ و تعداد کل اقساط باشه.")
         val arr = loansArray()
         val out = JSONArray()
-        out.put(JSONObject().put("id", DataParser.newId()).put("title", title).put("installmentAmount", f.installment)
-            .put("totalInstallments", total).put("paidInstallments", paid).put("dueDay", due).put("createdAt", nowMillis()))
+        val created = JSONObject().put("id", DataParser.newId()).put("title", title).put("installmentAmount", f.installment)
+            .put("totalInstallments", total).put("paidInstallments", paid).put("dueDay", due)
+        if (specials.isNotEmpty()) created.put("specialInstallments", specialsJson(specials))
+        out.put(created.put("createdAt", nowMillis()))
         for (i in 0 until arr.length()) out.put(arr.get(i))
         persistLoans(out)
         return Act.Ok
@@ -173,11 +182,20 @@ class BudgetService(
         if (total < 1) return Act.Invalid("تعداد اقساط رو وارد کن.")
         if (paid > total) return Act.Invalid("تعداد پرداخت‌شده از کل بیشتره.")
         if (dueRaw.isNotEmpty() && !(due != null && due in 1..31)) return Act.Invalid("روز موعد پرداخت باید بین ۱ تا ۳۱ باشه.")
+        val specials = DataParser.sanitizeSpecialInstallments(f.specials.map { it.n to it.amount }, total.toDouble())
+        if (specials.size != f.specials.size) return Act.Invalid("شماره‌ی قسط‌های متفاوت باید بین ۱ و ${Fa.digits(total)} باشه. قسط‌های خارج از این بازه رو حذف کن.")
         val o = arr.getJSONObject(idx)
         o.put("title", title); o.put("installmentAmount", f.installment); o.put("totalInstallments", total); o.put("paidInstallments", paid)
         if (dueRaw.isNotEmpty()) o.put("dueDay", due) else o.remove("dueDay")
+        if (specials.isNotEmpty()) o.put("specialInstallments", specialsJson(specials)) else o.remove("specialInstallments")
         persistLoans(arr)
         return Act.Ok
+    }
+
+    private fun specialsJson(list: List<SpecialInstallment>): JSONArray {
+        val a = JSONArray()
+        for (x in list) a.put(JSONObject().put("n", x.n).put("amount", x.amount))
+        return a
     }
 
     /** type: inc | dec | pay | delete. `confirmed` answers the "this month is already paid" question. */
@@ -195,7 +213,7 @@ class BudgetService(
                 val loan = fin.data.loans.firstOrNull { it.id == loanId }
                 if (loan != null && fin.loanMonthPayments(loan) > 0 && !confirmed) return Act.Confirm("قسط این ماه قبلا ثبت شده. قسط دیگری هم برای این ماه ثبت بشه؟")
                 o.put("paidInstallments", (paid + 1).toLong())
-                recordInstallment(o)
+                recordInstallment(o, paid + 1)
             }
             "delete" -> {
                 val out = JSONArray(); for (i in 0 until arr.length()) if (i != idx) out.put(arr.get(i)); persistLoans(out); return Act.Ok
@@ -205,8 +223,10 @@ class BudgetService(
         return Act.Ok
     }
 
-    private fun recordInstallment(loan: JSONObject) {
-        val amount = max(0.0, loan.optDouble("installmentAmount", 0.0))
+    /** [n] = number of the installment just paid; its amount is that installment's (special or regular) */
+    private fun recordInstallment(loan: JSONObject, n: Double) {
+        val parsed = DataParser.parseLoans(JSONArray().put(loan).toString()).firstOrNull()
+        val amount = max(0.0, parsed?.installmentAt(n) ?: loan.optDouble("installmentAmount", 0.0))
         if (amount == 0.0) return
         val cats = DataParser.parseCategories(store.get(Keys.CATEGORIES))
         val category = if (cats.any { it.key == "loanes" }) "loanes" else fallbackKey("expense", cats)
