@@ -76,6 +76,9 @@ data class Profile(
     val avatarMode: String     // "upload" | "preset"
 )
 
+/** One installment whose amount differs from the regular one (e.g. a bank fee): [n] starts at 1, [amount] in toman. */
+data class SpecialInstallment(val n: Int, val amount: Long)
+
 data class Loan(
     val id: String,
     val title: String,
@@ -83,7 +86,9 @@ data class Loan(
     val totalInstallments: Double,
     val paidInstallments: Double,
     val dueDay: Int,
-    val createdAt: Long
+    val createdAt: Long,
+    /** optional `specialInstallments`; every installment not listed costs [installmentAmount] */
+    val specialInstallments: List<SpecialInstallment> = emptyList()
 )
 
 /** One archived Jalali month (`finora_monthly_archive[<jy>_<mm>]`). */
