@@ -303,7 +303,7 @@ private fun LoanCard(l: LoanItem, a: BudgetActions) {
         }
         // stats
         Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Stat("هر قسط", l.installmentText, Modifier.weight(1f), statValueSize)
+            Stat(l.installmentLabel, l.installmentText, Modifier.weight(1f), statValueSize)
             Stat("تعداد کل", l.totalCountText, Modifier.weight(1f), statValueSize)
             Stat("مبلغ کل", l.totalText, Modifier.weight(1f), statValueSize)
         }
